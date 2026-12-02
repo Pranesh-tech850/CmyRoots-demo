@@ -61,19 +61,39 @@ export function buildGraph({ persons = [], relationships = [] } = {}) {
 
   const get = (map, id) => map[id] || EMPTY;
 
+  /* one step: explicit sibling edges + anyone who shares a parent */
+  const directSiblings = (id) => {
+    const out = new Set(get(explicitSiblings, id));
+    get(parents, id).forEach((p) =>
+      get(children, p).forEach((c) => c !== id && out.add(c))
+    );
+    return out;
+  };
+
+  /* the whole sibling group: my brother's brother is also my brother */
+  const siblingCache = {};
+  const siblings = (id) => {
+    if (siblingCache[id]) return siblingCache[id];
+    const seen = new Set([id]);
+    const queue = [id];
+    while (queue.length) {
+      directSiblings(queue.shift()).forEach((s) => {
+        if (!seen.has(s)) {
+          seen.add(s);
+          queue.push(s);
+        }
+      });
+    }
+    seen.delete(id);
+    return (siblingCache[id] = seen);
+  };
+
   return {
     byId,
     parents: (id) => get(parents, id),
     children: (id) => get(children, id),
     spouses: (id) => get(spouses, id),
-    /* explicit sibling edges + anyone who shares a parent */
-    siblings: (id) => {
-      const out = new Set(get(explicitSiblings, id));
-      get(parents, id).forEach((p) =>
-        get(children, p).forEach((c) => c !== id && out.add(c))
-      );
-      return out;
-    },
+    siblings,
   };
 }
 
@@ -98,86 +118,154 @@ export function connectedIds(g, startId) {
 
 /* =========================================================
    LABELS (derived, never stored)
+
+   getLabel(g, viewerId, id) answers "who is <id> to <viewerId>?" for ANY
+   relation, in three layers:
+
+   1. BLOOD      - walk up to a common ancestor, then down:
+                   (up 1, down 0) Father      (up 2, down 1) Uncle
+                   (up 1, down 2) Nephew      (up 2, down 2) Cousin ...
+                   Brothers/sisters are treated as a family unit: they share
+                   parents even when the parents are not on the tree yet.
+   2. MARRIAGE   - "blood relative of my spouse"  (Father-in-law, Brother-in-law...)
+                   "spouse of my blood relative"  (Sister-in-law, Aunt, Niece-in-law...)
+   3. ANYTHING ELSE - spelled out step by step: "Brother's Wife's Father".
 ========================================================= */
 
 const byGender = (gender, m, f, neutral) =>
   gender === "M" ? m : gender === "F" ? f : neutral;
 
-/* how many generations up `target` is from `from` (0 = not an ancestor) */
-function ancestorDepth(g, from, target) {
-  let level = new Set([from]);
-  const seen = new Set([from]);
-  for (let d = 1; d <= 8; d++) {
-    const next = new Set();
+const greats = (n) => (n > 0 ? "Great-".repeat(n) : "");
+const ordinal = (n) => (n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`);
+const MAX_DEPTH = 8;
+
+/* parents, plus the parents of every brother/sister (siblings share parents) */
+function upOf(g, id) {
+  const out = new Set(g.parents(id));
+  g.siblings(id).forEach((s) => g.parents(s).forEach((p) => out.add(p)));
+  return out;
+}
+
+/* id -> shortest number of steps from `start` using `next(id)` */
+function depthMap(start, next) {
+  const depth = new Map([[start, 0]]);
+  let level = [start];
+  for (let d = 1; d <= MAX_DEPTH && level.length; d++) {
+    const nextLevel = [];
     level.forEach((id) =>
-      g.parents(id).forEach((p) => {
-        if (!seen.has(p)) {
-          seen.add(p);
-          next.add(p);
+      next(id).forEach((n) => {
+        if (!depth.has(n)) {
+          depth.set(n, d);
+          nextLevel.push(n);
         }
       })
     );
-    if (next.has(target)) return d;
-    if (!next.size) return 0;
-    level = next;
+    level = nextLevel;
   }
-  return 0;
+  return depth;
+}
+
+/* Blood relation of `to` as seen from `from`: { up, down } or null.
+   `up` generations to the closest common ancestor (or sibling group), `down` from there. */
+function bloodRelation(g, from, to) {
+  if (from === to) return { up: 0, down: 0 };
+  const ups = depthMap(from, (id) => upOf(g, id));
+  const downCache = new Map();
+  const downFrom = (a) => {
+    if (!downCache.has(a)) downCache.set(a, depthMap(a, (id) => g.children(id)));
+    return downCache.get(a);
+  };
+
+  let best = null;
+  const consider = (up, down) => {
+    if (!best || up + down < best.up + best.down) best = { up, down };
+  };
+  ups.forEach((u, a) => {
+    const d = downFrom(a).get(to);
+    if (d !== undefined && u + d > 0) consider(u, d); // common ancestor `a`
+    g.siblings(a).forEach((s) => {
+      const ds = downFrom(s).get(to); // brothers/sisters with no parents on the tree
+      if (ds !== undefined) consider(u + 1, ds + 1);
+    });
+  });
+  return best;
+}
+
+function bloodName(gender, { up, down }) {
+  if (up === 0 && down === 0) return "Me";
+  if (down === 0) {
+    if (up === 1) return byGender(gender, "Father", "Mother", "Parent");
+    return greats(up - 2) + byGender(gender, "Grandfather", "Grandmother", "Grandparent");
+  }
+  if (up === 0) {
+    if (down === 1) return byGender(gender, "Son", "Daughter", "Child");
+    return greats(down - 2) + byGender(gender, "Grandson", "Granddaughter", "Grandchild");
+  }
+  if (up === 1 && down === 1) return byGender(gender, "Brother", "Sister", "Sibling");
+  if (down === 1) {
+    /* parent's brother/sister, grandparent's brother/sister ... */
+    if (up === 2) return byGender(gender, "Uncle", "Aunt", "Parent's sibling");
+    return greats(up - 2) + byGender(gender, "Uncle", "Aunt", "Uncle/Aunt");
+  }
+  if (up === 1) {
+    /* brother/sister's children, grandchildren ... */
+    if (down === 2) return byGender(gender, "Nephew", "Niece", "Sibling's child");
+    return greats(down - 3) + byGender(gender, "Grandnephew", "Grandniece", "Grandnephew/niece");
+  }
+  /* both >= 2 : cousins */
+  const degree = Math.min(up, down) - 1;
+  const removed = Math.abs(up - down);
+  const base = degree === 1 ? "Cousin" : `${ordinal(degree)} Cousin`;
+  if (!removed) return base;
+  return `${base} ${removed === 1 ? "once" : removed === 2 ? "twice" : `${removed} times`} removed`;
+}
+
+/* target is a BLOOD relative (b) of MY SPOUSE */
+function inLawName(gender, b) {
+  if (b.up === 1 && b.down === 0) return byGender(gender, "Father-in-law", "Mother-in-law", "Parent-in-law");
+  if (b.up === 0 && b.down === 1) return byGender(gender, "Son", "Daughter", "Child"); // step-child
+  if (b.up === 1 && b.down === 1) return byGender(gender, "Brother-in-law", "Sister-in-law", "Sibling-in-law");
+  return `Spouse's ${bloodName(gender, b)}`;
+}
+
+/* target is the SPOUSE of my blood relative (b = how that relative is related to me) */
+function spouseOfName(gender, relativeGender, b) {
+  if (b.down === 0 && b.up === 1) return byGender(gender, "Father", "Mother", "Parent's spouse");
+  if (b.down === 0) return bloodName(gender, b); // grandparent's spouse
+  if (b.up === 0 && b.down === 1) return byGender(gender, "Son-in-law", "Daughter-in-law", "Child-in-law");
+  if (b.up === 0) return greats(b.down - 2) + byGender(gender, "Grandson-in-law", "Granddaughter-in-law", "Grandchild-in-law");
+  if (b.up === 1 && b.down === 1) return byGender(gender, "Brother-in-law", "Sister-in-law", "Sibling-in-law");
+  if (b.down === 1) return bloodName(gender, { up: b.up, down: 1 }); // uncle's wife -> Aunt
+  if (b.up === 1 && b.down === 2) return byGender(gender, "Nephew-in-law", "Niece-in-law", "Nephew/Niece-in-law");
+  return `${bloodName(relativeGender, b)}'s ${byGender(gender, "Husband", "Wife", "Spouse")}`;
 }
 
 export function getLabel(g, viewerId, id) {
   if (id === viewerId) return "Me";
-  const gender = g.byId[id]?.gender;
+  if (!g.byId[viewerId] || !g.byId[id]) return "Relative";
+  const gender = g.byId[id].gender;
 
-  if (g.parents(viewerId).has(id)) return byGender(gender, "Father", "Mother", "Parent");
-  if (g.children(viewerId).has(id)) return byGender(gender, "Son", "Daughter", "Child");
   if (g.spouses(viewerId).has(id)) return byGender(gender, "Husband", "Wife", "Spouse");
-  if (g.siblings(viewerId).has(id)) return byGender(gender, "Brother", "Sister", "Sibling");
 
-  const up = ancestorDepth(g, viewerId, id);
-  if (up >= 2) {
-    return "Great-".repeat(up - 2) + byGender(gender, "Grandfather", "Grandmother", "Grandparent");
-  }
-  const down = ancestorDepth(g, id, viewerId);
-  if (down >= 2) {
-    return "Great-".repeat(down - 2) + byGender(gender, "Grandson", "Granddaughter", "Grandchild");
-  }
+  /* collect every way the two people could be related; the closest one wins */
+  const options = [];
+  const blood = bloodRelation(g, viewerId, id);
+  if (blood) options.push({ cost: blood.up + blood.down, label: bloodName(gender, blood) });
 
-  for (const p of g.parents(viewerId)) {
-    if (g.siblings(p).has(id)) return byGender(gender, "Uncle", "Aunt", "Parent's sibling");
-    for (const s of g.siblings(p)) {
-      if (g.children(s).has(id)) return "Cousin";
-    }
-  }
-  for (const s of g.siblings(viewerId)) {
-    if (g.children(s).has(id)) return byGender(gender, "Nephew", "Niece", "Sibling's child");
-    if (g.spouses(s).has(id)) return byGender(gender, "Brother-in-law", "Sister-in-law", "Sibling-in-law");
-  }
-  for (const sp of g.spouses(viewerId)) {
-    if (g.parents(sp).has(id)) return byGender(gender, "Father-in-law", "Mother-in-law", "Parent-in-law");
-    if (g.siblings(sp).has(id)) return byGender(gender, "Brother-in-law", "Sister-in-law", "Sibling-in-law");
-  }
-  for (const c of g.children(viewerId)) {
-    if (g.spouses(c).has(id)) return byGender(gender, "Son-in-law", "Daughter-in-law", "Child-in-law");
-  }
-    /* parent of my sibling -> Father / Mother (siblings share parents) */
-  for (const sib of g.siblings(viewerId)) {
-    if (g.parents(sib).has(id)) return byGender(gender, "Father", "Mother", "Parent");
-  }
-  /* spouse of my parent -> Mother / Father */
-  for (const p of g.parents(viewerId)) {
-    if (g.spouses(p).has(id)) return byGender(gender, "Father", "Mother", "Parent's spouse");
-  }
-  /* sibling of my child -> Son / Daughter */
-  for (const c of g.children(viewerId)) {
-    if (g.siblings(c).has(id)) return byGender(gender, "Son", "Daughter", "Child");
-  }
-  /* spouse of my grandparent / great-grandparent -> Grandmother / Grandfather */
-  for (const sp of g.spouses(id)) {
-    const depth = ancestorDepth(g, viewerId, sp);
-    if (depth >= 2) {
-      return "Great-".repeat(depth - 2) + byGender(gender, "Grandfather", "Grandmother", "Grandparent");
-    }
-  }
+  g.spouses(id).forEach((sp) => {
+    const b = bloodRelation(g, viewerId, sp);
+    if (b) options.push({ cost: b.up + b.down + 1, label: spouseOfName(gender, g.byId[sp]?.gender, b) });
+  });
+  g.spouses(viewerId).forEach((sp) => {
+    const b = bloodRelation(g, sp, id);
+    if (b) options.push({ cost: b.up + b.down + 1, label: inLawName(gender, b) });
+  });
+
+  if (options.length) return options.sort((a, b) => a.cost - b.cost)[0].label;
+
+  /* anything more distant: spell the chain out, e.g. "Brother's Wife's Father" */
+  const steps = findConnectionPath(g, viewerId, id);
+  if (steps.length > 1 && steps.length <= 6) return steps.slice(1).map((s) => s.label).join("'s ");
   return "Relative";
 }
 

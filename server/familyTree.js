@@ -122,6 +122,15 @@ function suggestionsFor(state, viewerId) {
     personId, personName: state.persons[personId].name, viaId, viaName: state.persons[viaId]?.name || '',
   }));
 }
+
+// A NEW relationship is new information: anyone who had pressed Ignore on these people
+// gets the suggestion again (otherwise an old Ignore hides them forever).
+function clearIgnored(state, ids) {
+  for (const v of Object.values(state.views || {})) {
+    if (Array.isArray(v.ignored)) v.ignored = v.ignored.filter(id => !ids.includes(id));
+  }
+}
+
 function respondSuggestion({ viewerId, personId, accept }) {
   return commit(s => {
     if (!candidatesFor(s, viewerId).has(personId)) return 'This suggestion is no longer available';
@@ -136,6 +145,10 @@ function respondSuggestion({ viewerId, personId, accept }) {
 function findByName(state, name) {
   const target = normName(name);
   return Object.values(state.persons).find(p => normName(p.name) === target);
+}
+function findAllByEmail(state, email) {
+  const target = normEmail(email);
+  return Object.values(state.persons).filter(p => isUserId(p.id) && normEmail(p.email) === target);
 }
 function findByEmail(state, email) {
   const target = normEmail(email);
@@ -185,7 +198,9 @@ function createRequest({ fromId, subjectId, toId, toEmail, toName, relation }) {
     if (!sender || !subject || !isUserId(fromId)) return 'Your account or selected family member was not found';
     if (!connectedTo(s, fromId).has(subjectId)) return 'You can only create requests for your own connected family';
     // Resolve by account ID OR email. This is the key fix for registered users entered by email.
-    const recipient = toId ? s.persons[toId] : (email ? findByEmail(s, email) : null);
+    // If several accounts share this email, do NOT guess: the person who really accepts is linked later.
+    const byEmail = email ? findAllByEmail(s, email) : [];
+    const recipient = toId ? s.persons[toId] : (byEmail.length === 1 ? byEmail[0] : null);
     if (toId && (!recipient || !isUserId(recipient.id))) return 'Recipient account not found';
     const recipientEmail = normEmail(recipient?.email || email);
     if (!isEmail(recipientEmail)) return 'The recipient account does not have a valid email address';
@@ -353,22 +368,26 @@ function respondToRequest({ requestId, recipientId, email, accept }) {
   return commit(s => {
     const r = s.requests.find(x => x.id === requestId && isLive(x));
     if (!r) return 'Invitation not found or expired';
-    const recipient = r.toId ? s.persons[r.toId] : findByEmail(s, email || '');
+    // The account that is logged in and answering IS the recipient (never a stale account with the same email).
+    const answering = s.persons[recipientId];
+    const recipient = answering && normEmail(answering.email) === normEmail(r.toEmail) ? answering
+      : (r.toId ? s.persons[r.toId] : findByEmail(s, email || ''));
     if (!recipient || (recipient.id !== recipientId && normEmail(recipient.email) !== normEmail(email))) return 'This invitation belongs to another email address';
     if (!accept) { r.status = 'rejected'; return null; }
-    if (!r.toId) r.toId = recipient.id;
+    if (recipient.id === r.subjectId) return 'A person cannot be related to themselves';
+    r.toId = recipient.id;
     const subject = s.persons[r.subjectId];
     if (!subject) return 'The family member who sent this invitation no longer exists';
     const spec = RELATIONS[r.relation]; if (!spec) return 'Unknown relationship';
     if (spec.gender && recipient.gender && recipient.gender !== spec.gender) return `Your profile gender does not match the requested ${r.relation} relationship`;
     const rel = relationFor(r.subjectId, recipient.id, r.relation);
     if (s.relationships.some(x => x.id === rel.id)) return 'This relationship already exists';
-    s.relationships.push(rel); r.status = 'accepted'; r.respondedAt = Date.now(); return null;
+    s.relationships.push(rel); clearIgnored(s, [rel.a, rel.b]); r.status = 'accepted'; r.respondedAt = Date.now(); return null;
   });
 }
 // Accept / reject straight from the emailed link. NO login needed for people who already
 // have an account (the secret link only went to their email). Accepting REQUIRES an account.
-function respondByToken({ token, accept }) {
+function respondByToken({ token, accept, recipientId }) {
   return commit(s => {
     const r = s.requests.find(x => x.token === token && isLive(x));
     if (!r) return 'This invitation is invalid, already answered, or expired';
@@ -376,14 +395,15 @@ function respondByToken({ token, accept }) {
     const subject = s.persons[r.subjectId];
     if (!subject) return 'The family member who sent this invitation no longer exists';
     const spec = RELATIONS[r.relation]; if (!spec) return 'Unknown relationship';
-    const recipient = r.toId ? s.persons[r.toId] : findByEmail(s, r.toEmail);
+    const recipient = (recipientId && s.persons[recipientId]) || (r.toId ? s.persons[r.toId] : findByEmail(s, r.toEmail));
     if (!recipient) return 'NO_ACCOUNT';
     if (recipient.id === r.subjectId) return 'A person cannot be related to themselves';
     if (spec.gender && recipient.gender && recipient.gender !== spec.gender) return `Your profile gender does not match the requested ${r.relation} relationship`;
     const rel = relationFor(r.subjectId, recipient.id, r.relation);
     r.toId = recipient.id; const hasAccount = true;
     if (s.relationships.some(x => x.id === rel.id)) return 'This relationship already exists';
-    s.relationships.push(rel);
+     s.relationships.push(rel);
+    clearIgnored(s, [rel.a, rel.b]);
     r.status = 'accepted'; r.respondedAt = Date.now();
     return { hasAccount };
   });
@@ -409,6 +429,7 @@ function registerTreeRoutes(app, io, requireAuth) {
     const pending = readState().requests.find(x => x.token === token && isLive(x));
     if (!pending) return res.status(404).json({ error: 'This invitation is invalid, already answered, or expired' });
 
+    let acceptingId;
     if (action === 'accept') {
       // Check the database: is this email registered?
       const account = await accountFor(pending.toEmail);
@@ -421,9 +442,10 @@ function registerTreeRoutes(app, io, requireAuth) {
       }
       // make sure the account exists as a person in the tree before linking
       syncMembers([{ name: account.username, email: account.email, gender: account.gender }]);
+      acceptingId = userId(account.username);
     }
 
-    const result = respondByToken({ token, accept: action === 'accept' });
+    const result = respondByToken({ token, accept: action === 'accept', recipientId: acceptingId });
     if (!result.ok) {
       if (result.error === 'NO_ACCOUNT') return res.status(409).json({ code: 'NO_ACCOUNT', email: pending.toEmail, error: "You don't have an account in CmyRoots. Please create an account with this email, then accept the relation." });
       return res.status(400).json({ error: result.error });

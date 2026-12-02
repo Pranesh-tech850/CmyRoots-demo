@@ -1,5 +1,5 @@
 {
-  "version": 506,
+  "version": 583,
   "persons": {
     "user:sarah": {
       "id": "user:sarah",
@@ -232,20 +232,8 @@
       "b": "user:praneshwar m b"
     },
     {
-      "id": "sibling:user:guru:user:praneshwar m b",
-      "type": "sibling",
-      "a": "user:guru",
-      "b": "user:praneshwar m b"
-    },
-    {
-      "id": "parent:user:praneshwar m b:user:ajithkumar",
-      "type": "parent",
-      "a": "user:praneshwar m b",
-      "b": "user:ajithkumar"
-    },
-    {
-      "id": "parent:user:praneshwar m b:user:priyapranesh",
-      "type": "parent",
+      "id": "spouse:user:praneshwar m b:user:priyapranesh",
+      "type": "spouse",
       "a": "user:praneshwar m b",
       "b": "user:priyapranesh"
     }
@@ -1753,6 +1741,257 @@
       "createdAt": 1795604043877,
       "expiresAt": 1796208843877,
       "respondedAt": 1795604050881
+    },
+    {
+      "id": "req_4ce7b98f-b48b-432d-8a9a-ea4abd08a017",
+      "token": "113ad7173e1ca732bfcc4af207c37ac8b51a5fde393500275aa10b4dc3ad674c",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:guru",
+      "toEmail": "mbpraneshwar3@gmail.com",
+      "toName": "guru",
+      "relation": "Brother",
+      "status": "accepted",
+      "createdAt": 1795604747653,
+      "expiresAt": 1796209547653,
+      "respondedAt": 1795604754490
+    },
+    {
+      "id": "req_bad4772b-1325-4077-9c0f-e48eb6670070",
+      "token": "2515cbbdc8c1ed70fb76d18bc69936c88bd52a474c1c89accbe53f1734267c0d",
+      "fromId": "user:guru",
+      "subjectId": "user:guru",
+      "toId": "user:priyapranesh",
+      "toEmail": "priyapranesh@gmail.com",
+      "toName": "PriyaPranesh",
+      "relation": "Daughter",
+      "status": "accepted",
+      "createdAt": 1795604779572,
+      "expiresAt": 1796209579572,
+      "respondedAt": 1795604785289
+    },
+    {
+      "id": "req_2ab43c8e-c7fe-4aad-889c-726e311eac86",
+      "token": "3c757c6aa0dfa3f7b9f75b1eb7f71402037c0de4304c8cd8f67b3b3bdbe6b13d",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:ajithkumar",
+      "toEmail": "ajithumaran260@gmail.com",
+      "toName": "Ajithkumar",
+      "relation": "Son",
+      "status": "accepted",
+      "createdAt": 1795604838057,
+      "expiresAt": 1796209638057,
+      "respondedAt": 1795604847388
+    },
+    {
+      "id": "req_d55bbbfd-19eb-49ea-8a18-b2d68357cf38",
+      "token": "44a6f3185a00e715083f2243345daa3360c41ce8c8c00e49f4b3d1b34d8d6c8b",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:guru",
+      "toEmail": "mbpraneshwar3@gmail.com",
+      "toName": "guru",
+      "relation": "Brother",
+      "status": "accepted",
+      "createdAt": 1795605458156,
+      "expiresAt": 1796210258156,
+      "respondedAt": 1795605470560
+    },
+    {
+      "id": "req_f1fe431a-efcd-4a93-9bab-8bb33572ae49",
+      "token": "f7a46277f35a5492d27881fbeefb1df9b472209ce382cda936332e210017f872",
+      "fromId": "user:guru",
+      "subjectId": "user:guru",
+      "toId": "user:balaji",
+      "toEmail": "ajithkumar260@gmail.com",
+      "toName": "Balaji",
+      "relation": "Son",
+      "status": "accepted",
+      "createdAt": 1795605529011,
+      "expiresAt": 1796210329011,
+      "respondedAt": 1795605541277
+    },
+    {
+      "id": "req_608b5ce3-795c-456e-af03-de652995876e",
+      "token": "90b99fedab742977ce04e6f8e7394eb6005b39e67c0942b41bcd2bdb65e3ebfd",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:priyapranesh",
+      "toEmail": "priyapranesh@gmail.com",
+      "toName": "PriyaPranesh",
+      "relation": "Daughter",
+      "status": "accepted",
+      "createdAt": 1795605582361,
+      "expiresAt": 1796210382361,
+      "respondedAt": 1795605592794
+    },
+    {
+      "id": "req_1f9a0a91-4286-4dfd-a478-9944ffd868da",
+      "token": "45ce07a0f830921a47ee210406a81abaa99c53cef95ae81a51ab8b627e20433c",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:guru",
+      "toEmail": "mbpraneshwar3@gmail.com",
+      "toName": "guru",
+      "relation": "Brother",
+      "status": "accepted",
+      "createdAt": 1795606348295,
+      "expiresAt": 1796211148295,
+      "respondedAt": 1795606356631
+    },
+    {
+      "id": "req_0a1f271d-0f2b-4f6d-a5ac-615ea8919b15",
+      "token": "2e3de83480dc9eacf1340bbaffe354e06a28534e1f184090da9f09570fabbcc0",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:gopal ram",
+      "toEmail": "balajisurabi@gmail.com",
+      "toName": "Gopal ram",
+      "relation": "Father",
+      "status": "accepted",
+      "createdAt": 1795606375630,
+      "expiresAt": 1796211175630,
+      "respondedAt": 1795606384163
+    },
+    {
+      "id": "req_5da909c0-b662-4c6f-93cc-f3aa343c1c97",
+      "token": "ac89db02799542bb63ca30c1be0bf5c7e88ac8df74a8103452ffcc6c9651101b",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:gopal ram",
+      "toEmail": "balajisurabi@gmail.com",
+      "toName": "Gopal ram",
+      "relation": "Brother",
+      "status": "accepted",
+      "createdAt": 1795606498898,
+      "expiresAt": 1796211298898,
+      "respondedAt": 1795606508231
+    },
+    {
+      "id": "req_cc21cd6f-70dc-474e-b6ed-84b3249bbf20",
+      "token": "8a268d3521c75f270a35d149d7458d20359aee596b5ef8d92d3af49ed29d5f51",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:guru",
+      "toEmail": "mbpraneshwar3@gmail.com",
+      "toName": "guru",
+      "relation": "Son",
+      "status": "accepted",
+      "createdAt": 1795606536397,
+      "expiresAt": 1796211336397,
+      "respondedAt": 1795606547897
+    },
+    {
+      "id": "req_e4cd08ea-b2d6-494d-8cec-70b34025ee51",
+      "token": "7fa8fba1367818b4ba33567a1383ca3367dd1e22f07fe03d139df6c9f6eea52a",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:priyapranesh",
+      "toEmail": "priyapranesh@gmail.com",
+      "toName": "PriyaPranesh",
+      "relation": "Daughter",
+      "status": "accepted",
+      "createdAt": 1795607226700,
+      "expiresAt": 1796212026700,
+      "respondedAt": 1795607236648
+    },
+    {
+      "id": "req_db48fc91-720d-4f7c-a29c-a19e6107e682",
+      "token": "7900f6de50a759c0a5db73832652e900806ba40b4e5114b25618be814bfb9a0f",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:priyapranesh",
+      "toEmail": "priyapranesh@gmail.com",
+      "toName": "PriyaPranesh",
+      "relation": "Daughter",
+      "status": "accepted",
+      "createdAt": 1795607343799,
+      "expiresAt": 1796212143799,
+      "respondedAt": 1795607352733
+    },
+    {
+      "id": "req_21e27416-0a43-40f5-94e2-6ee79c9a09e2",
+      "token": "7b323ba208750b734b49909da950c299595c6def9856d31eaf504e796e4a59c4",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:guru",
+      "toEmail": "mbpraneshwar3@gmail.com",
+      "toName": "guru",
+      "relation": "Brother",
+      "status": "accepted",
+      "createdAt": 1795607670113,
+      "expiresAt": 1796212470113,
+      "respondedAt": 1795607677916
+    },
+    {
+      "id": "req_80fe083d-ab2b-46ca-98c3-5174d0adf682",
+      "token": "4eda36df0155ab6fe0bf49dd08ed5a02943e840c81e47c9ace71ba0e6ea20ac8",
+      "fromId": "user:guru",
+      "subjectId": "user:guru",
+      "toId": "user:priyapranesh",
+      "toEmail": "priyapranesh@gmail.com",
+      "toName": "PriyaPranesh",
+      "relation": "Daughter",
+      "status": "accepted",
+      "createdAt": 1795607702599,
+      "expiresAt": 1796212502599,
+      "respondedAt": 1795607713864
+    },
+    {
+      "id": "req_e0dbaaf0-c780-4b49-a6b8-d9a140955bc0",
+      "token": "279c99045643fc670b56ce639f0fcbf6693011b77f9b1b7e3eaba88f30c57a9f",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": null,
+      "toEmail": "balajisurabi@gnail.com",
+      "toName": "Blajai",
+      "relation": "Father",
+      "status": "cancelled",
+      "createdAt": 1795607829516,
+      "expiresAt": 1796212629516
+    },
+    {
+      "id": "req_ac22b789-b3ab-414f-b841-00b4f24ddf90",
+      "token": "d8e15a67515150b2a64881ddfdf6e548127850517cc463e8fda8cba1f6dbb148",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:gopal ram",
+      "toEmail": "balajisurabi@gmail.com",
+      "toName": "Gopal ram",
+      "relation": "Father",
+      "status": "accepted",
+      "createdAt": 1795607869033,
+      "expiresAt": 1796212669033,
+      "respondedAt": 1795607876783
+    },
+    {
+      "id": "req_3a92ffb6-c0b0-4600-b744-4d11d146668d",
+      "token": "c9f1bee7c06dcc3276087f98f6e7915c9c9c599b381e4f23973208dbb3209bd4",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:gopal ram",
+      "toEmail": "balajisurabi@gmail.com",
+      "toName": "Gopal ram",
+      "relation": "Father",
+      "status": "accepted",
+      "createdAt": 1796044773562,
+      "expiresAt": 1796649573562,
+      "respondedAt": 1796044788011
+    },
+    {
+      "id": "req_2ef223c5-0adb-46e1-93eb-5aaf367928c8",
+      "token": "f1448c201b4165d3c0a43f7e0054bb51e6919ce809119baf4c18f111cc18fc33",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:priyapranesh",
+      "toEmail": "priyapranesh@gmail.com",
+      "toName": "PriyaPranesh",
+      "relation": "Spouse",
+      "status": "accepted",
+      "createdAt": 1796045103429,
+      "expiresAt": 1796649903429,
+      "respondedAt": 1796045123300
     }
   ],
   "dismissed": [
@@ -1770,13 +2009,11 @@
       "accepted": [
         "user:priya",
         "user:sura",
-        "user:ajithkumar"
+        "user:praneshwar m b",
+        "user:gopal ram"
       ],
       "ignored": [
-        "user:guru",
-        "user:praneshwar m b",
-        "user:gopal ram",
-        "user:pranesh"
+        "user:guru"
       ]
     },
     "user:balaji": {
@@ -1784,41 +2021,30 @@
         "user:guru",
         "user:priyapranesh"
       ],
-      "ignored": [
-        "user:praneshwar m b",
-        "user:gopal ram"
-      ]
+      "ignored": []
     },
     "user:praneshwar m b": {
-      "accepted": [],
+      "accepted": [
+        "user:priyapranesh"
+      ],
       "ignored": [
-        "user:priyapranesh",
-        "user:guru",
-        "user:gopal ram",
-        "user:balaji",
-        "user:ajithkumar"
+        "user:guru"
       ]
     },
     "user:guru": {
       "accepted": [
-        "user:ajithkumar"
-      ],
-      "ignored": [
-        "user:gopal ram",
-        "user:praneshwar m b",
-        "user:balaji",
+        "user:ajithkumar",
         "user:priyapranesh"
-      ]
+      ],
+      "ignored": []
     },
     "user:gopal ram": {
       "accepted": [
-        "user:priyapranesh",
-        "user:ajithkumar"
-      ],
-      "ignored": [
+        "user:ajithkumar",
         "user:guru",
-        "user:praneshwar m b"
-      ]
+        "user:priyapranesh"
+      ],
+      "ignored": []
     },
     "user:ajithkumar": {
       "accepted": [
@@ -1826,10 +2052,7 @@
         "user:guru",
         "user:balaji"
       ],
-      "ignored": [
-        "user:praneshwar m b",
-        "user:gopal ram"
-      ]
+      "ignored": []
     }
   }
 }
