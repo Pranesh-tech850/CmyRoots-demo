@@ -700,7 +700,27 @@
   background: #f7f7f7;
 }
 
+.cancel-btn {
+  background: #f3f4f6;
+  color: #374151;
+  padding: 10px 24px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
 
+.cancel-btn:hover {
+  background: #e5e7eb;
+  border-color: #9ca3af;
+}
+
+.cancel-btn:focus-visible {
+  outline: 3px solid #d1d5db;
+  outline-offset: 3px;
+}
 /* =====================================================
    ADD BUTTON
 ===================================================== */
@@ -777,6 +797,33 @@
 
   color: #555;
 }
+
+.add-btn {
+  background: linear-gradient(135deg, #2e7d52, #185438);
+  color: white;
+  padding: 10px 24px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 10px rgba(24, 84, 56, 0.15);
+  transition: all 0.3s ease;
+}
+
+.add-btn:hover {
+  background: linear-gradient(135deg, #256b45, #123f2a);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 15px rgba(24, 84, 56, 0.25);
+}
+
+.add-btn:focus-visible {
+  outline: 3px solid #86efac;
+  outline-offset: 3px;
+}
+
+
+
 
 
 /* =====================================================
@@ -1193,7 +1240,7 @@
   text-decoration: underline;
   cursor: pointer;
 }
-.connection-bar-link:hover { color: #2563eb; }
+.connection-bar-link:hover { color:  #b91c1c;; }
 
 .family-node-path {
   border-color: #2563eb;
@@ -1214,7 +1261,7 @@
 }
 .connection-link-line { align-self: stretch; width: 2px; background: #cbd5e1; }
 .connection-link-text { color: #64748b; font-size: 12.5px; line-height: 1.4; }
-.connection-link-text b { color: #1d4ed8; font-weight: 600; }
+.connection-link-text b { color: #b91c1c; font-weight: 900; }
 
 .connection-person {
   display: flex;

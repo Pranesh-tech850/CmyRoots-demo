@@ -32,34 +32,61 @@ const TreePage = ({ socket, currentUser, requestToken, onInviteDone }) => {
     requests: [],
   });
 
+  const [relationshipLabels, setRelationshipLabels] = useState({});
+const [visibleIds, setVisibleIds] = useState(null);
+
+  // Load the tree and subscribe to real-time updates.
   useEffect(() => {
     if (!socket) return;
-
-    const fetchState = () =>
-      socket.emit("tree:get", (state) => state && setSnapshot(state));
-
-    socket.on("tree:state", setSnapshot);
+    let active = true;
+    const receiveState = (state) => {
+      if (active && Array.isArray(state?.persons) && Array.isArray(state?.relationships)) {
+        setSnapshot(state);
+      }
+    };
+    const fetchState = () => socket.emit("tree:get", receiveState);
+    socket.on("tree:state", receiveState);
     socket.on("connect", fetchState);
-    fetchState();
-
+    if (socket.connected) fetchState();
     return () => {
-      socket.off("tree:state", setSnapshot);
+      active = false;
+      socket.off("tree:state", receiveState);
       socket.off("connect", fetchState);
     };
-  }, [socket]);
+  }, [socket, currentUser]);
 
-  const [suggestions, setSuggestions] = useState([]);
-  const [visibleIds, setVisibleIds] = useState(null); // who this person has in their tree (null = not loaded yet)
-  const [pathSuggestion, setPathSuggestion] = useState(null);
+  // Load only the current user's visible relatives and suggestions.
+useEffect(() => {
+  if (!socket) return;
 
-  // ask the server who is in MY tree and who is only suggested to me
-  useEffect(() => {
-    if (!socket) return;
+  let active = true;
+
+  const fetchRelationships = () => {
     socket.emit("tree:getSuggestions", (data) => {
-      setSuggestions(Array.isArray(data?.suggestions) ? data.suggestions : []);
-      setVisibleIds(Array.isArray(data?.visible) ? data.visible : null);
+      if (!active) return;
+
+      if (!Array.isArray(data?.visible)) {
+        console.error(
+          "Relationship fetch failed:",
+          data?.error
+        );
+        return;
+      }
+
+      setRelationshipLabels(data.labels || {});
+      setVisibleIds(data.visible);
     });
-  }, [socket, snapshot.version]);
+  };
+
+  socket.on("connect", fetchRelationships);
+
+  if (socket.connected) fetchRelationships();
+
+  return () => {
+    active = false;
+    socket.off("connect", fetchRelationships);
+  };
+}, [socket, snapshot.version, currentUser]);
 
   // An invitation link keeps its token in the URL through login/signup.
   // Once this page is mounted, verify the logged-in email and ask for an explicit decision.
@@ -133,15 +160,23 @@ const TreePage = ({ socket, currentUser, requestToken, onInviteDone }) => {
 
   /* My tree = me + people I'm directly linked to + relatives I accepted.
      fullGraph knows everybody (used for labels and connection paths). */
-  const visibleSnapshot = useMemo(() => {
-    if (!visibleIds) return snapshot;
-    const keep = new Set(visibleIds);
+const visibleSnapshot = useMemo(() => {
+
+    const keep = new Set(visibleIds || []);
+
     return {
-      ...snapshot,
-      persons: snapshot.persons.filter((p) => keep.has(p.id)),
-      relationships: snapshot.relationships.filter((r) => keep.has(r.a) && keep.has(r.b)),
+        ...snapshot,
+
+        persons: snapshot.persons.filter(
+            (p) => keep.has(p.id)
+        ),
+
+        relationships: snapshot.relationships.filter(
+            (r) => keep.has(r.a) && keep.has(r.b)
+        ),
     };
-  }, [snapshot, visibleIds]);
+
+}, [snapshot, visibleIds]);
 
   const graph = useMemo(() => buildGraph(visibleSnapshot), [visibleSnapshot]);
   const fullGraph = useMemo(() => buildGraph(snapshot), [snapshot]);
@@ -158,9 +193,9 @@ const TreePage = ({ socket, currentUser, requestToken, onInviteDone }) => {
     if (!viewerId || !activeId || activeId === viewerId) return [];
     return findConnectionPath(graph, viewerId, activeId).map((step) => ({
       ...step,
-      relToYou: getLabel(fullGraph, viewerId, step.id),
+      relToYou: (relationshipLabels[step.id] || getLabel(fullGraph, viewerId, step.id)),
     }));
-  }, [graph, fullGraph, viewerId, activeId]);
+  }, [graph, fullGraph, viewerId, activeId, relationshipLabels]);
 
   const pathIds = useMemo(
     () => new Set(showPath ? pathSteps.map((s) => s.id) : []),
@@ -187,7 +222,7 @@ const TreePage = ({ socket, currentUser, requestToken, onInviteDone }) => {
   );
 
   const { nodes, edges } = useMemo(() => {
-    if (!viewerId) return { nodes: [], edges: [] };
+    if (!viewerId || !graph.byId[viewerId]) return { nodes: [], edges: [] };
 
     const { positions, placeholders } = layoutTree(graph, viewerId);
 
@@ -197,7 +232,7 @@ const TreePage = ({ socket, currentUser, requestToken, onInviteDone }) => {
       position: positions[id],
       data: {
         name: graph.byId[id].name,
-        relation: getLabel(fullGraph, viewerId, id),
+        relation: id === viewerId ? "Me" : (relationshipLabels[id] || getLabel(fullGraph, viewerId, id)),
         isMe: id === viewerId,
         isSelected: id === activeId,
         isOnPath: pathIds.has(id),
@@ -254,7 +289,7 @@ const TreePage = ({ socket, currentUser, requestToken, onInviteDone }) => {
       });
 
     return { nodes: [...personNodes, ...slotNodes], edges: treeEdges };
-  }, [graph, fullGraph, snapshot.relationships, viewerId, activeId, pathIds]);
+  }, [graph, fullGraph, snapshot.relationships, viewerId, activeId, pathIds, relationshipLabels]);
 
   const activeNode = nodes.find((n) => n.id === activeId);
 
@@ -276,22 +311,13 @@ const TreePage = ({ socket, currentUser, requestToken, onInviteDone }) => {
 
   /* "Ajithkumar may be your Grandfather" */
   const suggestionLabel = (sg) => {
-    const label = getLabel(fullGraph, viewerId, sg.personId);
+    if (sg.relation) return sg.relation;
+    const label = relationshipLabels[sg.personId] || getLabel(fullGraph, viewerId, sg.personId);
     return label === "Relative" ? "relative" : label;
   };
 
   /* how the suggested person would connect to you (last step shows the suggested relation) */
-  const suggestionSteps = useMemo(() => {
-    if (!pathSuggestion || !viewerId) return [];
-    const steps = findConnectionPath(fullGraph, viewerId, pathSuggestion.personId);
-    return steps.map((step, i) => ({
-      ...step,
-      relToYou:
-        i === steps.length - 1
-          ? `${getLabel(fullGraph, viewerId, step.id)} (suggested)`
-          : getLabel(fullGraph, viewerId, step.id),
-    }));
-  }, [pathSuggestion, fullGraph, viewerId]);
+
 
   const handleNodeClick = (event, node) => {
     if (node.data.isEmpty) {
@@ -578,57 +604,7 @@ const TreePage = ({ socket, currentUser, requestToken, onInviteDone }) => {
         </div>
       </div>
 
-      {suggestions.length > 0 && (
-        <section className="suggest-panel" aria-label="Suggested connections">
-          <div className="suggest-panel-head">
-            <span className="suggest-panel-title">
-              <Sparkles size={16} /> Suggested connections
-            </span>
-            <span className="suggest-count">{suggestions.length}</span>
-          </div>
-
-          <div className="suggest-list">
-            {suggestions.map((sg) => (
-              <article className="suggest-card" key={sg.personId}>
-                <div className="suggest-avatar">
-                  {(sg.personName || "?").charAt(0).toUpperCase()}
-                </div>
-
-                <div className="suggest-body">
-                  <p className="suggest-text">
-                    <strong>{sg.personName}</strong> may be your <strong>{suggestionLabel(sg)}</strong>
-                  </p>
-                  {sg.viaName && <p className="suggest-sub">Connected through {sg.viaName}</p>}
-                </div>
-
-                <div className="suggest-actions">
-                  <button
-                    type="button"
-                    className="suggest-btn suggest-btn-ghost"
-                    onClick={() => setPathSuggestion(sg)}
-                  >
-                    <GitBranch size={15} /> Connection path
-                  </button>
-                  <button
-                    type="button"
-                    className="suggest-btn suggest-btn-primary"
-                    onClick={() => answerSuggestion(sg.personId, true)}
-                  >
-                    <Check size={15} /> Accept
-                  </button>
-                  <button
-                    type="button"
-                    className="suggest-btn suggest-btn-muted"
-                    onClick={() => answerSuggestion(sg.personId, false)}
-                  >
-                    <X size={15} /> Ignore
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
+     
 
       <section className="family-tree-area">
         <img
@@ -714,14 +690,7 @@ const TreePage = ({ socket, currentUser, requestToken, onInviteDone }) => {
         />
       )}
 
-      {pathSuggestion && (
-        <ConnectionPathModal
-          steps={suggestionSteps}
-          personName={pathSuggestion.personName}
-          relation={suggestionLabel(pathSuggestion)}
-          onClose={() => setPathSuggestion(null)}
-        />
-      )}
+      
 
       {showProfile && (
         <ProfileModal

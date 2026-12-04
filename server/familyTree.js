@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { sendRequestEmail } = require('./mailer');
 const db = require('./db');
+const { getUserRelationships } = require('./relationshipService');
 
 const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'family-tree.json');
@@ -80,8 +81,22 @@ function connectedTo(state, startId) {
 // extended relatives they accepted. Anyone else who is linked to somebody they can already
 // see (for example their father's father) is only SUGGESTED until they accept or ignore.
 function viewOf(state, viewerId) {
-  const v = (state.views || {})[viewerId] || {};
-  return { accepted: Array.isArray(v.accepted) ? v.accepted : [], ignored: Array.isArray(v.ignored) ? v.ignored : [] };
+
+    const v = (state.views || {})[viewerId] || {};
+
+    return {
+        accepted: Array.isArray(v.accepted)
+            ? v.accepted : [],
+
+        ignored: Array.isArray(v.ignored)
+            ? v.ignored : [],
+
+        ignoredSpouses: Array.isArray(v.ignoredSpouses)
+            ? v.ignoredSpouses : [],
+
+        ignoredChildren: Array.isArray(v.ignoredChildren)
+            ? v.ignoredChildren : []
+    };
 }
 function saveView(state, viewerId, view) {
   state.views = state.views || {};
@@ -117,12 +132,235 @@ function candidatesFor(state, viewerId) {
   }
   return out;
 }
-function suggestionsFor(state, viewerId) {
-  return [...candidatesFor(state, viewerId)].map(([personId, viaId]) => ({
-    personId, personName: state.persons[personId].name, viaId, viaName: state.persons[viaId]?.name || '',
-  }));
+function spouseCandidatesFor(state, viewerId) {
+    const candidates = new Map();
+    const ignoredSpouses = new Set(
+    viewOf(state, viewerId).ignoredSpouses
+);
+
+    // Find all children of the logged-in user
+    const children = state.relationships
+        .filter(r =>
+            r.type === "parent" &&
+            r.a === viewerId
+        )
+        .map(r => r.b);
+
+    for (const childId of children) {
+
+        // Find the other parent of each child
+        const otherParents = state.relationships
+            .filter(r =>
+                r.type === "parent" &&
+                r.b === childId &&
+                r.a !== viewerId
+            );
+
+        for (const parent of otherParents) {
+
+            const personId = parent.a;
+            if (ignoredSpouses.has(personId)) continue;
+
+if (!isUserId(personId)) continue;
+
+const pendingRequest = state.requests.some(r =>
+    isLive(r) &&
+    RELATIONS[r.relation]?.kind === "spouse" &&
+    (
+        (r.subjectId === viewerId && r.toId === personId) ||
+        (r.subjectId === personId && r.toId === viewerId)
+    )
+);
+
+if (pendingRequest) continue;
+
+            if (!state.persons[personId]) continue;
+
+            // Check whether spouse relationship already exists
+            const spouseExists = state.relationships.some(r =>
+                r.type === "spouse" &&
+                (
+                    (r.a === viewerId && r.b === personId) ||
+                    (r.b === viewerId && r.a === personId)
+                )
+            );
+
+            if (!spouseExists && !validateRelationship(state, makeRelationship("spouse", viewerId, personId)) && !hasPendingPair(state, viewerId, personId) && !candidates.has(personId)) {
+                candidates.set(personId, childId);
+            }
+        }
+    }
+
+    return candidates;
 }
 
+function parentCandidatesFor(state, viewerId) {
+
+    const candidates = new Map();
+
+    const ignoredChildren = new Set(
+        viewOf(state, viewerId).ignoredChildren
+    );
+
+    // Find spouses of the logged-in user
+    const spouses = state.relationships
+        .filter(r =>
+            r.type === "spouse" &&
+            (r.a === viewerId || r.b === viewerId)
+        )
+        .map(r =>
+            r.a === viewerId ? r.b : r.a
+        );
+
+    for (const spouseId of spouses) {
+
+        // Find spouse's children
+        const children = state.relationships
+            .filter(r =>
+                r.type === "parent" &&
+                r.a === spouseId
+            )
+            .map(r => r.b);
+
+        for (const childId of children) {
+
+            if (childId === viewerId) continue;
+
+            const child = state.persons[childId];
+
+            if (!child || !isUserId(childId)) continue;
+
+            if (ignoredChildren.has(childId)) continue;
+
+            if (!["M", "F"].includes(child.gender)) continue;
+
+            // Check existing direct parent connection
+            const parentExists = state.relationships.some(r =>
+                r.type === "parent" &&
+                r.a === viewerId &&
+                r.b === childId
+            );
+
+            if (parentExists) continue;
+            if (validateRelationship(state, makeRelationship("parent", viewerId, childId))) continue;
+            if (hasPendingPair(state, viewerId, childId)) continue;
+
+            // Check pending confirmation requests
+            const pendingRequest = state.requests.some(r =>
+                isLive(r) &&
+                (
+                    (
+                        RELATIONS[r.relation]?.kind === "child" &&
+                        r.subjectId === viewerId &&
+                        r.toId === childId
+                    ) ||
+                    (
+                        RELATIONS[r.relation]?.kind === "parent" &&
+                        r.subjectId === childId &&
+                        r.toId === viewerId
+                    )
+                )
+            );
+
+            if (pendingRequest) continue;
+
+            if (!candidates.has(childId)) {
+                candidates.set(childId, spouseId);
+            }
+        }
+    }
+
+    return candidates;
+}
+
+function suggestionsFor(state, viewerId, relationships = null) {
+
+    const candidates = candidatesFor(state, viewerId);
+
+    const spouseCandidates = spouseCandidatesFor(
+        state,
+        viewerId
+    );
+
+    const calculated = new Map(
+        (relationships || getUserRelationships(state, viewerId))
+            .map(r => [r.id, r])
+    );
+
+    const suggestions = new Map();
+
+    // Existing relationship suggestions
+    for (const [personId, viaId] of candidates) {
+
+        const r = calculated.get(personId);
+
+        suggestions.set(personId, {
+            personId,
+            personName: state.persons[personId].name,
+            viaId,
+            viaName: state.persons[viaId]?.name || "",
+            relation: r?.label || null,
+            depth: r?.depth ?? null,
+            path: r?.path || [],
+            steps: r?.steps || [],
+            suggestionType: "person"
+        });
+    }
+
+    // Possible spouse suggestions
+    for (const [personId, childId] of spouseCandidates) {
+
+        const person = state.persons[personId];
+
+        const relation =
+            person.gender === "M" ? "husband" :
+            person.gender === "F" ? "wife" :
+            "spouse";
+
+        const r = calculated.get(personId);
+
+        suggestions.set(personId, {
+            personId,
+            personName: person.name,
+            viaId: childId,
+            viaName: state.persons[childId]?.name || "",
+            relation,
+            depth: r?.depth ?? 2,
+            path: r?.path || [],
+            steps: r?.steps || [],
+            suggestionType: "spouse"
+        });
+    }
+
+    // Possible parent-child suggestions
+const parentCandidates = parentCandidatesFor(
+    state,
+    viewerId
+);
+
+for (const [personId, spouseId] of parentCandidates) {
+
+    const person = state.persons[personId];
+    const r = calculated.get(personId);
+
+    const relation =
+        person.gender === "M" ? "son" : "daughter";
+
+    suggestions.set(personId, {
+        personId,
+        personName: person.name,
+        viaId: spouseId,
+        viaName: state.persons[spouseId]?.name || "",
+        relation,
+        depth: r?.depth ?? 2,
+        path: r?.path || [],
+        steps: r?.steps || [],
+        suggestionType: "child"
+    });
+}
+
+    return [...suggestions.values()];
+}
 // A NEW relationship is new information: anyone who had pressed Ignore on these people
 // gets the suggestion again (otherwise an old Ignore hides them forever).
 function clearIgnored(state, ids) {
@@ -131,15 +369,163 @@ function clearIgnored(state, ids) {
   }
 }
 
-function respondSuggestion({ viewerId, personId, accept }) {
-  return commit(s => {
-    if (!candidatesFor(s, viewerId).has(personId)) return 'This suggestion is no longer available';
-    const view = viewOf(s, viewerId);
-    if (accept) view.accepted = [...new Set([...view.accepted, personId])];
-    else view.ignored = [...new Set([...view.ignored, personId])];
-    saveView(s, viewerId, view);
-    return null;
-  });
+function respondSuggestion({
+    viewerId,
+    personId,
+    accept,
+    suggestionType = "person"
+}) {
+
+    // Handle spouse suggestions
+    if (suggestionType === "spouse") {
+
+        const state = readState();
+
+        const candidates = spouseCandidatesFor(
+            state,
+            viewerId
+        );
+
+        if (!candidates.has(personId)) {
+            return {
+                ok: false,
+                error: "This spouse suggestion is no longer available"
+            };
+        }
+
+        // Ignore spouse suggestion
+        if (!accept) {
+
+            return commit(s => {
+
+                const view = viewOf(s, viewerId);
+
+                view.ignoredSpouses = [
+                    ...new Set([
+                        ...view.ignoredSpouses,
+                        personId
+                    ])
+                ];
+
+                saveView(s, viewerId, view);
+
+                return null;
+            });
+        }
+
+        // Accept spouse suggestion
+        const person = state.persons[personId];
+
+        const relation =
+            person.gender === "M" ? "Husband" :
+            person.gender === "F" ? "Wife" :
+            "Spouse";
+
+        // Reuse existing request system
+        return createRequest({
+            fromId: viewerId,
+            subjectId: viewerId,
+            toId: personId,
+            toEmail: person.email,
+            toName: person.name,
+            relation
+        });
+    }
+
+    
+    // Handle parent-child suggestions
+if (suggestionType === "child") {
+
+    const state = readState();
+
+    const candidates = parentCandidatesFor(
+        state,
+        viewerId
+    );
+
+    if (!candidates.has(personId)) {
+        return {
+            ok: false,
+            error: "This child suggestion is no longer available"
+        };
+    }
+
+    // Reject child suggestion
+    if (!accept) {
+
+        return commit(s => {
+
+            const view = viewOf(s, viewerId);
+
+            view.ignoredChildren = [
+                ...new Set([
+                    ...view.ignoredChildren,
+                    personId
+                ])
+            ];
+
+            saveView(s, viewerId, view);
+
+            return null;
+        });
+    }
+
+    // Accept child suggestion
+    const person = state.persons[personId];
+
+    const relation =
+        person.gender === "M" ? "Son" : "Daughter";
+
+    // Send confirmation request
+    return createRequest({
+        fromId: viewerId,
+        subjectId: viewerId,
+        toId: personId,
+        toEmail: person.email,
+        toName: person.name,
+        relation
+    });
+}
+    // Reject unknown suggestion types
+    if (suggestionType !== "person") {
+        return {
+            ok: false,
+            error: "Invalid suggestion type"
+        };
+    }
+
+    // Existing normal suggestion logic
+    return commit(s => {
+
+        if (!candidatesFor(s, viewerId).has(personId)) {
+            return "This suggestion is no longer available";
+        }
+
+        const view = viewOf(s, viewerId);
+
+        if (accept) {
+
+            view.accepted = [
+                ...new Set([
+                    ...view.accepted,
+                    personId
+                ])
+            ];
+
+        } else {
+
+            view.ignored = [
+                ...new Set([
+                    ...view.ignored,
+                    personId
+                ])
+            ];
+        }
+
+        saveView(s, viewerId, view);
+
+        return null;
+    });
 }
 
 function findByName(state, name) {
@@ -185,6 +571,110 @@ function relationFor(subjectId, recipientId, relation) {
   return makeRelationship(spec.kind, subjectId, recipientId);
 }
 
+// One direct relationship per unordered pair of people.
+function validateRelationship(state, newRel) {
+
+    // STEP 1: Check existing direct relationships
+    const existing = state.relationships.filter(r =>
+        (r.a === newRel.a && r.b === newRel.b) ||
+        (r.a === newRel.b && r.b === newRel.a)
+    );
+
+    if (existing.some(r => r.id !== newRel.id)) {
+        return "Relationship conflict: These members already have a different direct relationship";
+    }
+
+    if (existing.length > 0) {
+        return "This relationship already exists";
+    }
+
+    // STEP 2: Check calculated relationships
+    const relationships = getUserRelationships(
+        state,
+        newRel.a
+    );
+
+    const calculated = relationships.find(
+        r => r.id === newRel.b
+    );
+
+    // No calculated relationship exists
+    if (!calculated) return null;
+
+    const label = String(calculated.label || "")
+        .trim()
+        .toLowerCase();
+
+    const personName =
+        state.persons[newRel.b]?.name || "This person";
+
+    // STEP 3: Allow compatible parent-child confirmation
+    if (newRel.type === "parent") {
+
+        const childLabels = [
+            "son",
+            "daughter",
+            "child"
+        ];
+
+        if (childLabels.includes(label)) {
+            return null;
+        }
+    }
+
+    // STEP 4: Allow valid spouse confirmation
+    if (newRel.type === "spouse") {
+
+        const spouseLabels = [
+            "husband",
+            "wife",
+            "spouse",
+            "son's father",
+            "son's mother",
+            "daughter's father",
+            "daughter's mother",
+            "child's father",
+            "child's mother"
+        ];
+
+        if (spouseLabels.includes(label)) {
+            return null;
+        }
+    }
+
+    // STEP 5: Allow compatible sibling confirmation
+    if (newRel.type === "sibling") {
+
+        const siblingLabels = [
+            "brother",
+            "sister",
+            "sibling"
+        ];
+
+        if (siblingLabels.includes(label)) {
+            return null;
+        }
+    }
+
+    // STEP 6: Block conflicting calculated relationships
+    console.log("========== RELATIONSHIP CONFLICT ==========");
+
+    console.log("Person A:", newRel.a);
+    console.log("Person B:", newRel.b);
+    console.log("Existing relationship:", label);
+    console.log("Requested type:", newRel.type);
+    console.log("Request blocked");
+
+    console.log("===========================================");
+
+    return `Relationship conflict: ${personName} is already related as ${label}. Cannot add a conflicting relationship.`;
+}
+function hasPendingPair(state, a, b) {
+  return state.requests.some(r => isLive(r) &&
+    ((r.subjectId === a && r.toId === b) ||
+     (r.subjectId === b && r.toId === a)));
+}
+
 function createRequest({ fromId, subjectId, toId, toEmail, toName, relation }) {
   if (!RELATIONS[relation]) return { ok: false, error: 'Unknown relationship' };
   if (!fromId || fromId === toId) return { ok: false, error: 'Invalid people' };
@@ -212,7 +702,10 @@ function createRequest({ fromId, subjectId, toId, toEmail, toName, relation }) {
     if (recipient && spec.gender && recipient.gender && recipient.gender !== spec.gender) return `${recipient.name} cannot be selected as ${relation} because their profile gender does not match`;
     if (recipient) {
       const link = relationFor(subjectId, recipient.id, relation);
-      if (s.relationships.some(r => r.id === link.id)) return `${recipient.name} is already connected with this relationship`;
+      const conflict = validateRelationship(s, link);
+      if (conflict) return conflict;
+      if (hasPendingPair(s, subjectId, recipient.id))
+        return 'A relationship request between these members is already pending';
     }
     const name = recipient?.name || cleanName(toName);
     if (!recipient && !name) return "Please enter the recipient's name too";
@@ -243,22 +736,84 @@ function addRelative({ requesterId, ownerId, relation, name }) {
   });
   return result.ok ? { ok: true, person } : result;
 }
+
+function resetDisconnectedSuggestions(state) {
+    for (const viewerId of Object.keys(state.views || {})) {
+
+        const connected = connectedTo(state, viewerId);
+        const view = viewOf(state, viewerId);
+
+        view.accepted = view.accepted.filter(
+            id => connected.has(id)
+        );
+
+        view.ignored = view.ignored.filter(
+            id => connected.has(id)
+        );
+
+        saveView(state, viewerId, view);
+    }
+}
 function removeRelation({ ownerId, personId }) {
-  if (!personId || personId === ownerId) return { ok: false, error: 'Invalid person' };
-  return commit(s => {
-    if (!s.persons[ownerId] || !s.persons[personId]) return 'Person not found';
-    if (!visibleFor(s, ownerId).has(personId)) return 'This person is not in your family tree';
-    // 1) delete the direct links between you and this person (if there are any)
-    s.relationships = s.relationships.filter(r => !((r.a === ownerId && r.b === personId) || (r.b === ownerId && r.a === personId)));
-    // 2) hide them from YOUR tree, so they do not stay on screen or come back as a suggestion
-    const view = viewOf(s, ownerId);
-    view.accepted = view.accepted.filter(id => id !== personId);
-    if (!view.ignored.includes(personId)) view.ignored.push(personId);
-    saveView(s, ownerId, view);
-    // Placeholder people (not real accounts) with no links left are deleted completely.
-    if (!isUserId(personId) && !s.relationships.some(r => r.a === personId || r.b === personId)) delete s.persons[personId];
-    return null;
-  });
+
+    if (!personId || personId === ownerId) {
+        return {
+            ok: false,
+            error: "Invalid person"
+        };
+    }
+
+    return commit(s => {
+
+        if (!s.persons[ownerId] || !s.persons[personId]) {
+            return "Person not found";
+        }
+
+        if (!visibleFor(s, ownerId).has(personId)) {
+            return "This person is not in your family tree";
+        }
+
+        // Remove direct relationship
+        s.relationships = s.relationships.filter(r =>
+            !(
+                (r.a === ownerId && r.b === personId) ||
+                (r.b === ownerId && r.a === personId)
+            )
+        );
+
+        // Clear previous suggestion decision
+        const view = viewOf(s, ownerId);
+
+        view.accepted = view.accepted.filter(
+            id => id !== personId
+        );
+
+        view.ignored = view.ignored.filter(
+            id => id !== personId
+        );
+
+        saveView(s, ownerId, view);
+
+        // Remove disconnected placeholder
+        if (
+            !isUserId(personId) &&
+            !s.relationships.some(
+                r => r.a === personId || r.b === personId
+            )
+        ) {
+            delete s.persons[personId];
+        }
+
+        // Reset stale decisions for disconnected relatives
+        resetDisconnectedSuggestions(s);
+
+        console.log("Relationship removed:", {
+            ownerId,
+            personId
+        });
+
+        return null;
+    });
 }
 function syncMembers(members = []) {
   return commit(s => {
@@ -348,16 +903,117 @@ function registerTreeHandlers(io, socket) {
     if (result.ok) broadcastTree(io);
     if (typeof ack === 'function') ack(result.ok ? { ok: true } : result);
   });
-  socket.on('tree:getSuggestions', ack => {
+ socket.on('tree:getSuggestions', (ack) => {
+
     if (typeof ack !== 'function') return;
-    const state = readState();
-    ack({ visible: [...visibleFor(state, fromId)], suggestions: suggestionsFor(state, fromId) });
-  });
-  socket.on('tree:respondSuggestion', (payload = {}, ack) => {
-    const result = respondSuggestion({ viewerId: fromId, personId: payload.personId, accept: Boolean(payload.accept) });
-    if (result.ok) broadcastTree(io);
-    if (typeof ack === 'function') ack(result.ok ? { ok: true } : result);
-  });
+
+    try {
+        const state = readState();
+
+        const visible = [...visibleFor(state, fromId)];
+
+        // Calculate relationships using our graph engine
+      const relationships = getUserRelationships(
+    state,
+    fromId
+);
+
+        // Generate relationship labels
+      const labels = Object.fromEntries(
+    relationships.map(r => [r.id, r.label])
+);
+
+        // Reuse calculated relationships for suggestions
+        const suggestions = suggestionsFor(
+            state,
+            fromId,
+            relationships
+        );
+
+        console.log("\n========== SUGGESTION DEBUG ==========");
+
+        console.log("Logged in user:", fromId);
+
+        console.log("Visible members:", visible);
+
+        console.log("User view:", viewOf(state, fromId));
+
+        console.log("Candidates:", [
+            ...candidatesFor(state, fromId)
+        ]);
+
+        console.log("Relationship labels:", labels);
+
+        console.log("Suggestions:", suggestions);
+
+        console.log("======================================");
+
+        // Send data to frontend
+       ack({
+    visible,
+    suggestions,
+    labels
+});
+
+    } catch (error) {
+
+        console.error("Suggestion error:", error);
+
+        ack({
+            error: error.message
+        });
+    }
+});
+ socket.on("tree:respondSuggestion", (payload = {}, ack) => {
+
+    if (typeof payload.accept !== "boolean") {
+
+        if (typeof ack === "function") {
+            ack({
+                ok: false,
+                error: "Invalid suggestion response"
+            });
+        }
+
+        return;
+    }
+
+    const result = respondSuggestion({
+        viewerId: fromId,
+        personId: payload.personId,
+        accept: payload.accept,
+        suggestionType: payload.suggestionType || "person"
+    });
+
+    if (result.ok) {
+
+        broadcastTree(io);
+
+        console.log("Suggestion response:", {
+            viewerId: fromId,
+            personId: payload.personId,
+            suggestionType: payload.suggestionType,
+            accept: payload.accept
+        });
+
+        if (result.request) {
+            console.log("Relationship request created:", {
+                id: result.request.id,
+                fromId: result.request.fromId,
+                toId: result.request.toId,
+                relation: result.request.relation,
+                status: result.request.status
+            });
+        }
+    }
+
+    if (typeof ack === "function") {
+        ack(result.ok ? {
+            ok: true,
+            pending: Boolean(result.request)
+        } : result);
+    }
+});
   socket.on('tree:removeRelation', (payload = {}, ack) => {
     const result = removeRelation({ ownerId: fromId, personId: payload.personId });
     if (result.ok) broadcastTree(io);
@@ -381,7 +1037,8 @@ function respondToRequest({ requestId, recipientId, email, accept }) {
     const spec = RELATIONS[r.relation]; if (!spec) return 'Unknown relationship';
     if (spec.gender && recipient.gender && recipient.gender !== spec.gender) return `Your profile gender does not match the requested ${r.relation} relationship`;
     const rel = relationFor(r.subjectId, recipient.id, r.relation);
-    if (s.relationships.some(x => x.id === rel.id)) return 'This relationship already exists';
+    const conflict = validateRelationship(s, rel);
+    if (conflict) return conflict;
     s.relationships.push(rel); clearIgnored(s, [rel.a, rel.b]); r.status = 'accepted'; r.respondedAt = Date.now(); return null;
   });
 }
@@ -401,7 +1058,8 @@ function respondByToken({ token, accept, recipientId }) {
     if (spec.gender && recipient.gender && recipient.gender !== spec.gender) return `Your profile gender does not match the requested ${r.relation} relationship`;
     const rel = relationFor(r.subjectId, recipient.id, r.relation);
     r.toId = recipient.id; const hasAccount = true;
-    if (s.relationships.some(x => x.id === rel.id)) return 'This relationship already exists';
+    const conflict = validateRelationship(s, rel);
+    if (conflict) return conflict;
      s.relationships.push(rel);
     clearIgnored(s, [rel.a, rel.b]);
     r.status = 'accepted'; r.respondedAt = Date.now();

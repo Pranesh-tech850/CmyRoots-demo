@@ -726,6 +726,7 @@ useEffect(() => {
             memberCount={memberCount}
             connectionCount={connectionCount}
             onNavigate={handleNavigate}
+            socket={treeSocket}
           />
         );
     }
