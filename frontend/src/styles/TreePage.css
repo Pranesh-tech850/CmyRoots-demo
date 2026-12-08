@@ -389,11 +389,9 @@
 */
 
 .family-tree-flow .react-flow__edge-path {
-  stroke: #9da3aa;
-
-  stroke-width: 1.5px;
-
   fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 

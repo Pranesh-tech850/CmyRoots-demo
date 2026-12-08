@@ -161,6 +161,65 @@ const SCHEMA = `
 
   CREATE INDEX IF NOT EXISTS user_sessions_expiry_idx
   ON user_sessions (expires_at);
+
+  /* ---------------- family tree persons ---------------- */
+  CREATE TABLE IF NOT EXISTS family_persons (
+    id TEXT PRIMARY KEY,
+    user_id BIGINT UNIQUE REFERENCES users(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    email TEXT,
+    gender CHAR(1) CHECK (gender IN ('M', 'F')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
+  /* ---------------- confirmed relationships ---------------- */
+  CREATE TABLE IF NOT EXISTS family_relationships (
+    id TEXT PRIMARY KEY,
+    person_a TEXT NOT NULL REFERENCES family_persons(id),
+    person_b TEXT NOT NULL REFERENCES family_persons(id),
+    type TEXT NOT NULL CHECK (type IN ('parent', 'spouse', 'sibling')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (person_a <> person_b)
+  );
+
+  CREATE UNIQUE INDEX IF NOT EXISTS family_pair_unique
+  ON family_relationships (LEAST(person_a, person_b), GREATEST(person_a, person_b));
+
+  CREATE INDEX IF NOT EXISTS family_relationships_a_idx ON family_relationships(person_a);
+  CREATE INDEX IF NOT EXISTS family_relationships_b_idx ON family_relationships(person_b);
+
+  /* ---------------- relationship request history ---------------- */
+  CREATE TABLE IF NOT EXISTS relationship_requests (
+    id TEXT PRIMARY KEY,
+    token TEXT NOT NULL UNIQUE,
+    from_id TEXT NOT NULL REFERENCES family_persons(id),
+    subject_id TEXT NOT NULL REFERENCES family_persons(id),
+    to_id TEXT REFERENCES family_persons(id),
+    to_email TEXT,
+    to_name TEXT,
+    relation TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending', 'accepted', 'rejected', 'cancelled', 'email_failed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ,
+    responded_at TIMESTAMPTZ
+  );
+
+  CREATE INDEX IF NOT EXISTS relationship_requests_to_idx
+  ON relationship_requests(to_id, status);
+  CREATE INDEX IF NOT EXISTS relationship_requests_from_idx
+  ON relationship_requests(from_id, status);
+
+  /* ---------------- per-viewer suggestion decisions ---------------- */
+  CREATE TABLE IF NOT EXISTS suggestion_decisions (
+    viewer_id TEXT NOT NULL REFERENCES family_persons(id),
+    person_id TEXT NOT NULL REFERENCES family_persons(id),
+    suggestion_type TEXT NOT NULL CHECK (suggestion_type IN ('person', 'spouse', 'child')),
+    decision TEXT NOT NULL CHECK (decision IN ('accepted', 'ignored')),
+    decided_at TIMESTAMPTZ,
+    PRIMARY KEY (viewer_id, person_id, suggestion_type),
+    CHECK (viewer_id <> person_id)
+  );
 `;
 
 
@@ -498,7 +557,7 @@ async function initDb() {
   await pool.query(SCHEMA);
 
   console.log(
-    "🐘 PostgreSQL connected. Chat, users, groups and sessions are ready."
+    "🐘 PostgreSQL connected. Chat, users, groups, sessions and family tree tables are ready."
   );
 }
 

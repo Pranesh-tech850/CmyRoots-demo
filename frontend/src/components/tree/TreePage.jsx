@@ -10,6 +10,7 @@ import "../../styles/Suggestions.css";
 import FamilyNode from "./FamilyNode";
 import AddRelativeModal from "./AddRelativeModal";
 import ProfileModal from "./ProfileModal";
+import FamilyEdge from "./FamilyEdge";
 import ConnectionPathModal from "./ConnectionPathModal";
 import {
   buildGraph,
@@ -21,6 +22,10 @@ import {
 } from "./familyLogic";
 
 const nodeTypes = { familyNode: FamilyNode };
+
+const edgeTypes = {
+  familyEdge: FamilyEdge,
+};
 const edgeStyle = { stroke: "#9ca3af", strokeWidth: 1.5 };
 const pathEdgeStyle = { stroke: "#2563eb", strokeWidth: 3 };
 
@@ -37,56 +42,67 @@ const [visibleIds, setVisibleIds] = useState(null);
 
   // Load the tree and subscribe to real-time updates.
   useEffect(() => {
-    if (!socket) return;
-    let active = true;
-    const receiveState = (state) => {
-      if (active && Array.isArray(state?.persons) && Array.isArray(state?.relationships)) {
-        setSnapshot(state);
-      }
-    };
-    const fetchState = () => socket.emit("tree:get", receiveState);
-    socket.on("tree:state", receiveState);
-    socket.on("connect", fetchState);
-    if (socket.connected) fetchState();
-    return () => {
-      active = false;
-      socket.off("tree:state", receiveState);
-      socket.off("connect", fetchState);
-    };
-  }, [socket, currentUser]);
-
-  // Load only the current user's visible relatives and suggestions.
-useEffect(() => {
-  if (!socket) return;
+  if (!socket || !currentUser) return;
 
   let active = true;
+  let latestRequest = 0;
+
+  const receiveState = (state) => {
+    if (
+      active &&
+      Array.isArray(state?.persons) &&
+      Array.isArray(state?.relationships)
+    ) {
+      setSnapshot(state);
+    }
+  };
 
   const fetchRelationships = () => {
+    const requestId = ++latestRequest;
+
     socket.emit("tree:getSuggestions", (data) => {
-      if (!active) return;
+      if (!active || requestId !== latestRequest) return;
 
       if (!Array.isArray(data?.visible)) {
-        console.error(
-          "Relationship fetch failed:",
-          data?.error
-        );
+        console.error("Relationship fetch failed:", data?.error);
         return;
       }
 
-      setRelationshipLabels(data.labels || {});
       setVisibleIds(data.visible);
+      setRelationshipLabels(data.labels || {});
+
+      console.log("Updated visible members:", data.visible);
     });
   };
 
-  socket.on("connect", fetchRelationships);
+  const fetchData = () => {
+    socket.emit("tree:get", receiveState);
+    fetchRelationships();
+  };
 
-  if (socket.connected) fetchRelationships();
+  const handleTreeUpdate = (state) => {
+    if (!active) return;
+
+    console.log("Real-time tree update:", state?.version);
+
+    receiveState(state);
+    fetchRelationships();
+  };
+
+  socket.on("tree:state", handleTreeUpdate);
+  socket.on("connect", fetchData);
+
+  if (socket.connected) {
+    fetchData();
+  }
 
   return () => {
     active = false;
-    socket.off("connect", fetchRelationships);
+
+    socket.off("tree:state", handleTreeUpdate);
+    socket.off("connect", fetchData);
   };
-}, [socket, snapshot.version, currentUser]);
+}, [socket, currentUser]);
 
   // An invitation link keeps its token in the URL through login/signup.
   // Once this page is mounted, verify the logged-in email and ask for an explicit decision.
@@ -255,18 +271,62 @@ const visibleSnapshot = useMemo(() => {
 
     const onPath = (r) => pathIds.has(r.a) && pathIds.has(r.b);
 
+    const parentGroups = new Map();
+const edgeLanes = new Map();
+
+snapshot.relationships.forEach((r) => {
+  if (r.type !== "parent") return;
+
+  const source = positions[r.a];
+  const target = positions[r.b];
+
+  if (!source || !target) return;
+
+  const key = `${source.y}-${target.y}`;
+
+  if (!parentGroups.has(key)) {
+    parentGroups.set(key, []);
+  }
+
+  parentGroups.get(key).push(r);
+});
+
+parentGroups.forEach((group) => {
+  group.sort(
+    (a, b) => positions[a.a].x - positions[b.a].x
+  );
+
+  group.forEach((r, index) => {
+    const lane =
+      0.2 + (0.6 * (index + 1)) / (group.length + 1);
+
+    edgeLanes.set(r.id, lane);
+  });
+});
     const treeEdges = snapshot.relationships
       .filter((r) => positions[r.a] && positions[r.b])
       .flatMap((r) => {
-        if (r.type === "parent") {
-          return [{
-            id: r.id,
-            source: r.a, sourceHandle: "bottom",
-            target: r.b, targetHandle: "top",
-            type: "smoothstep",
-            style: onPath(r) ? pathEdgeStyle : edgeStyle,
-          }];
-        }
+       if (r.type === "parent") {
+  return [
+    {
+      id: r.id,
+      source: r.a,
+      sourceHandle: "bottom",
+      target: r.b,
+      targetHandle: "top",
+
+      type: "familyEdge",
+
+      data: {
+        lane: edgeLanes.get(r.id) ?? 0.5,
+      },
+
+      style: onPath(r)
+        ? pathEdgeStyle
+        : edgeStyle,
+    },
+  ];
+}
 
         if (
           r.type === "sibling" &&
@@ -637,6 +697,8 @@ const visibleSnapshot = useMemo(() => {
             minZoom={0.3}
             maxZoom={1}
             proOptions={{ hideAttribution: true }}
+           edgeTypes={edgeTypes}
+
           />
         </div>
 

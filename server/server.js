@@ -49,6 +49,7 @@ const {
   removeImage,
 } = require("./uploads");
 
+const aiRoutes = require("./ai/aiRoutes");
 
 /* =========================================================
    EXPRESS CONFIGURATION
@@ -124,7 +125,7 @@ registerAuthRoutes(app, {
 
   // Runs after a new account is created.
   onNewMember: async (user) => {
-    syncMembers([
+    const synced = await syncMembers([
       {
         name: user.username,
         email: user.email,
@@ -132,7 +133,8 @@ registerAuthRoutes(app, {
       },
     ]);
 
-    io.emit("tree:state", getSnapshot());
+    if (!synced.ok) throw new Error(synced.error);
+    io.emit("tree:state", await getSnapshot());
   },
 
 
@@ -165,7 +167,7 @@ app.get(
   async (req, res) => {
     try {
       const mine = new Set(
-        getConnectedNames(req.username).map(
+        (await getConnectedNames(req.username)).map(
           (name) => name.toLowerCase()
         )
       );
@@ -201,6 +203,11 @@ app.get(
 // These are separate email-invitation token routes.
 // They are intentionally not protected by login sessions.
 registerTreeRoutes(app, io, requireAuth);
+/* =========================================================
+   AI ASSISTANT ROUTES
+========================================================= */
+
+app.use("/api/ai", aiRoutes);
 
 
 /* =========================================================
@@ -688,7 +695,8 @@ async function start() {
     const demo = await removeDemoAccounts();
 
     if (demo.names.length) {
-      removeMembers(demo.names);
+      const removed = await removeMembers(demo.names);
+      if (!removed.ok) throw new Error(removed.error);
 
       demo.images.forEach(removeImage);
 
@@ -704,7 +712,8 @@ async function start() {
 
     const members = await listMembers();
 
-    syncMembers(members);
+    const synced = await syncMembers(members);
+    if (!synced.ok) throw new Error(synced.error);
 
     console.log(
       `👥 ${members.length} members loaded`

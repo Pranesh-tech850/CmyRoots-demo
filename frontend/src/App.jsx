@@ -6,6 +6,7 @@ import AuthPage from "./components/auth/AuthPage";
 import InvitePage from "./components/auth/InvitePage";
 import { checkSession, logout } from "./components/auth/authapi";
 import { notifyError } from "./components/alerts";
+import AIAssistant from "./components/AI/AIAssistant";
 
 function App() {
   const [session, setSession] = useState(null);
@@ -97,8 +98,17 @@ function App() {
   }
 
   return (
-    <Dashboard session={session} onLogout={handleLogout} requestToken={requestToken} onInviteDone={handleInviteDone} />
-  );
+    <>
+        <Dashboard
+            session={session}
+            onLogout={handleLogout}
+            requestToken={requestToken}
+            onInviteDone={handleInviteDone}
+        />
+
+        <AIAssistant key={session.user.username} />
+    </>
+);
 }
 
 export default App;

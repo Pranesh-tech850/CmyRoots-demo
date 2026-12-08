@@ -342,17 +342,29 @@ useEffect(() => {
     });
   }, [treeSnapshot, currentUser]);
 
-  const respondToRequest = (accept) => {
-    if (!treeSocket || !incomingRequest) return;
-    treeSocket.emit(
-      "tree:respondRequest",
-      { requestId: incomingRequest.id, accept },
-      (res) => {
-        if (!res?.ok) notifyError(res?.error || "Could not respond");
-        /* popup closes by itself when tree:state arrives */
+ const respondToRequest = (accept) => {
+  if (!treeSocket || !incomingRequest) return;
+
+  treeSocket.emit(
+    "tree:respondRequest",
+    {
+      requestId: incomingRequest.id,
+      accept
+    },
+    (res) => {
+      if (!res?.ok) {
+        notifyError(res?.error || "Could not respond");
+        return;
       }
-    );
-  };
+
+      console.log(
+        accept
+          ? "Relationship accepted successfully"
+          : "Relationship rejected successfully"
+      );
+    }
+  );
+};
 
   const cancelOutgoing = (requestId) => {
     if (!treeSocket || !currentUser) return;

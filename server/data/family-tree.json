@@ -1,5 +1,5 @@
 {
-  "version": 304,
+  "version": 392,
   "persons": {
     "user:ajithkumar": {
       "id": "user:ajithkumar",
@@ -106,34 +106,28 @@
       "b": "user:priyapranesh"
     },
     {
-      "id": "parent:user:praneshwar m b:user:balajiii",
+      "id": "parent:user:priyapranesh:user:guru",
       "type": "parent",
-      "a": "user:praneshwar m b",
-      "b": "user:balajiii"
+      "a": "user:priyapranesh",
+      "b": "user:guru"
     },
     {
-      "id": "parent:user:praneshwar m b:user:lakshmi",
+      "id": "parent:user:praneshwar m b:user:guru",
       "type": "parent",
       "a": "user:praneshwar m b",
+      "b": "user:guru"
+    },
+    {
+      "id": "parent:user:guru:user:lakshmi",
+      "type": "parent",
+      "a": "user:guru",
       "b": "user:lakshmi"
     },
     {
-      "id": "spouse:user:balaji:user:lakshmi",
-      "type": "spouse",
-      "a": "user:balaji",
+      "id": "parent:user:nila:user:lakshmi",
+      "type": "parent",
+      "a": "user:nila",
       "b": "user:lakshmi"
-    },
-    {
-      "id": "parent:user:lakshmi:user:nila",
-      "type": "parent",
-      "a": "user:lakshmi",
-      "b": "user:nila"
-    },
-    {
-      "id": "parent:user:balaji:user:nila",
-      "type": "parent",
-      "a": "user:balaji",
-      "b": "user:nila"
     },
     {
       "id": "spouse:user:guru:user:nila",
@@ -142,16 +136,28 @@
       "b": "user:nila"
     },
     {
-      "id": "parent:user:nila:user:ajithkumar",
+      "id": "spouse:user:balajiii:user:lakshmi",
+      "type": "spouse",
+      "a": "user:balajiii",
+      "b": "user:lakshmi"
+    },
+    {
+      "id": "parent:user:lakshmi:user:ajithkumar",
       "type": "parent",
-      "a": "user:nila",
+      "a": "user:lakshmi",
       "b": "user:ajithkumar"
     },
     {
-      "id": "parent:user:guru:user:ajithkumar",
+      "id": "parent:user:balajiii:user:ajithkumar",
       "type": "parent",
-      "a": "user:guru",
+      "a": "user:balajiii",
       "b": "user:ajithkumar"
+    },
+    {
+      "id": "sibling:user:balaji:user:lakshmi",
+      "type": "sibling",
+      "a": "user:balaji",
+      "b": "user:lakshmi"
     }
   ],
   "requests": [
@@ -874,30 +880,247 @@
       "createdAt": 1796304231248,
       "expiresAt": 1796909031248,
       "respondedAt": 1796304235947
+    },
+    {
+      "id": "req_b4a7f80e-2db6-4ed3-a0fd-1ff23fe8bcbf",
+      "token": "7a25ceb8f3bfb0097a30873fa872a95bacf997fbbd9a75aea41d339a93074b95",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:priyapranesh",
+      "toEmail": "priyapranesh@gmail.com",
+      "toName": "PriyaPranesh",
+      "relation": "Spouse",
+      "status": "accepted",
+      "createdAt": 1796363932670,
+      "expiresAt": 1796968732670,
+      "respondedAt": 1796363944403
+    },
+    {
+      "id": "req_52bc7fee-1619-4d11-8816-5cf9753eaed8",
+      "token": "0d51228b4cdc08646b1804dfa32ea50d3127b636789ae189a30d1807f4844fcc",
+      "fromId": "user:guru",
+      "subjectId": "user:guru",
+      "toId": "user:priyapranesh",
+      "toEmail": "priyapranesh@gmail.com",
+      "toName": "PriyaPranesh",
+      "relation": "Spouse",
+      "status": "accepted",
+      "createdAt": 1796364011886,
+      "expiresAt": 1796968811886,
+      "respondedAt": 1796364021136
+    },
+    {
+      "id": "req_6fb7c3b9-bbfc-4fea-82cb-f59c10643c82",
+      "token": "a0a16f7bf313fc20170d343e62d349b45459935d645f583b5174b594e89e6b10",
+      "fromId": "user:priyapranesh",
+      "subjectId": "user:priyapranesh",
+      "toId": "user:guru",
+      "toEmail": "mbpraneshwar3@gmail.com",
+      "toName": "guru",
+      "relation": "Son",
+      "status": "accepted",
+      "createdAt": 1796364065769,
+      "expiresAt": 1796968865769,
+      "respondedAt": 1796364075717
+    },
+    {
+      "id": "req_c1fcca9c-0107-44af-9c43-d92d4b29567a",
+      "token": "42de68a927f77b96bc7e2c5d667b8ff3bb773565426f09347f5540d12d00e81e",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:guru",
+      "toEmail": "mbpraneshwar3@gmail.com",
+      "toName": "guru",
+      "relation": "Son",
+      "status": "cancelled",
+      "createdAt": 1796364099152,
+      "expiresAt": 1796968899152
+    },
+    {
+      "id": "req_f15306cd-343e-49f7-8f9f-818a98097d3d",
+      "token": "730dff3f82a4021fe9e158b5d886e5d9aab65cea56d8a4df60984928e9a46dfe",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": "user:guru",
+      "toEmail": "mbpraneshwar3@gmail.com",
+      "toName": "guru",
+      "relation": "Son",
+      "status": "accepted",
+      "createdAt": 1796364102136,
+      "expiresAt": 1796968902136,
+      "respondedAt": 1796364107119
+    },
+    {
+      "id": "req_dcecff45-7ef9-40b6-8892-f6f1581e3442",
+      "token": "9bbd006dc402dafd285c1b026a4ac82f466c4b218d5bbe4a6007f4bb2bd74a0d",
+      "fromId": "user:guru",
+      "subjectId": "user:guru",
+      "toId": "user:lakshmi",
+      "toEmail": "surabii123@gmail.com",
+      "toName": "lakshmi",
+      "relation": "Daughter",
+      "status": "accepted",
+      "createdAt": 1796364191467,
+      "expiresAt": 1796968991467,
+      "respondedAt": 1796364199900
+    },
+    {
+      "id": "req_65c61859-67f2-49a0-a893-a52211c74978",
+      "token": "87eec1f38c4e283a4e06afda672683c7b664babca88911a3a5bc1f9fcccc6e4c",
+      "fromId": "user:lakshmi",
+      "subjectId": "user:lakshmi",
+      "toId": "user:nila",
+      "toEmail": "nilagt650@gmail.com",
+      "toName": "Nila",
+      "relation": "Mother",
+      "status": "accepted",
+      "createdAt": 1796364228301,
+      "expiresAt": 1796969028301,
+      "respondedAt": 1796364237798
+    },
+    {
+      "id": "req_e72fa0b8-5a05-4c15-ad6a-9ecf8c5e52e4",
+      "token": "87f7a596506b869046b459a2c7f8f6a5638be0ab93683a9cf369793538a1a82b",
+      "fromId": "user:nila",
+      "subjectId": "user:nila",
+      "toId": "user:guru",
+      "toEmail": "mbpraneshwar3@gmail.com",
+      "toName": "guru",
+      "relation": "Husband",
+      "status": "accepted",
+      "createdAt": 1796364265918,
+      "expiresAt": 1796969065918,
+      "respondedAt": 1796364285767
+    },
+    {
+      "id": "req_78e6721a-5b72-4c66-95a0-da585a402224",
+      "token": "2d843f52e8716898d8fb8e7c4b6d3190be8f5ff98d1f0e4f1df16e81c7e79785",
+      "fromId": "user:lakshmi",
+      "subjectId": "user:lakshmi",
+      "toId": null,
+      "toEmail": "balajisurabii@gmail.comm",
+      "toName": "balaji",
+      "relation": "Husband",
+      "status": "cancelled",
+      "createdAt": 1796366328598,
+      "expiresAt": 1796971128598
+    },
+    {
+      "id": "req_db8191b7-0f02-4bc7-894b-f9b23190dcf9",
+      "token": "7e0962570d775f22b4c93d11b1a017966aabab2132c3c857d36cd7dc8d347daa",
+      "fromId": "user:praneshwar m b",
+      "subjectId": "user:praneshwar m b",
+      "toId": null,
+      "toEmail": "123rabii@gmail.com",
+      "toName": "jbfbsdkds",
+      "relation": "Brother",
+      "status": "cancelled",
+      "createdAt": 1796366610797,
+      "expiresAt": 1796971410797
+    },
+    {
+      "id": "req_b8024e4a-8d48-4943-a5d7-0c23535eb6c8",
+      "token": "754262579a4b12997e252eb12ee93dfc220ab11492c34131e8671178938190c8",
+      "fromId": "user:lakshmi",
+      "subjectId": "user:lakshmi",
+      "toId": "user:balajiii",
+      "toEmail": "balajisurabii@gmail.com",
+      "toName": "balajiii",
+      "relation": "Spouse",
+      "status": "accepted",
+      "createdAt": 1796366675663,
+      "expiresAt": 1796971475663,
+      "respondedAt": 1796366686980
+    },
+    {
+      "id": "req_0f1e6ee0-adab-4515-90c9-ede30c64e695",
+      "token": "e8fb2c25148f6a8bbdeebba2d97bf62933c9eb039c418e14ad47f945aa6f0f3d",
+      "fromId": "user:lakshmi",
+      "subjectId": "user:lakshmi",
+      "toId": "user:ajithkumar",
+      "toEmail": "ajithumaran260@gmail.com",
+      "toName": "Ajithkumar",
+      "relation": "Son",
+      "status": "accepted",
+      "createdAt": 1796366793494,
+      "expiresAt": 1796971593494,
+      "respondedAt": 1796366801130
+    },
+    {
+      "id": "req_6c4c600d-66d2-4b84-b0bf-68fe642fae98",
+      "token": "545ebb97b98afbb6c09892be266faad09b7cfd9179e726dfba36e50e5d18651e",
+      "fromId": "user:balajiii",
+      "subjectId": "user:balajiii",
+      "toId": "user:ajithkumar",
+      "toEmail": "ajithumaran260@gmail.com",
+      "toName": "Ajithkumar",
+      "relation": "Son",
+      "status": "accepted",
+      "createdAt": 1796366968828,
+      "expiresAt": 1796971768828,
+      "respondedAt": 1796366975145
+    },
+    {
+      "id": "req_ee88b710-985d-49dd-a172-8e5bf832767e",
+      "token": "52ea6a6aee348c127d276d8a223486884b19bb6584ae15325b77e75bdd43559a",
+      "fromId": "user:lakshmi",
+      "subjectId": "user:lakshmi",
+      "toId": null,
+      "toEmail": "ajithukumar260@gmial.com",
+      "toName": "Ajith",
+      "relation": "Daughter",
+      "status": "cancelled",
+      "createdAt": 1796367641297,
+      "expiresAt": 1796972441297
+    },
+    {
+      "id": "req_e5602895-5ec5-4fc7-87b7-fc9f048fb724",
+      "token": "c3cfce7c8a1aa42d5adb32c782bf229f1cbf41aa2942869e5674ecc441097cfb",
+      "fromId": "user:lakshmi",
+      "subjectId": "user:lakshmi",
+      "toId": "user:balaji",
+      "toEmail": "ajithkumar260@gmail.com",
+      "toName": "Balaji",
+      "relation": "Brother",
+      "status": "accepted",
+      "createdAt": 1796367692496,
+      "expiresAt": 1796972492496,
+      "respondedAt": 1796367700497
     }
   ],
   "dismissed": [],
   "views": {
     "user:priyapranesh": {
-      "accepted": [],
-      "ignored": [],
-      "ignoredSpouses": [],
-      "ignoredChildren": []
-    },
-    "user:guru": {
       "accepted": [
         "user:lakshmi",
-        "user:praneshwar m b",
-        "user:priyapranesh",
+        "user:nila",
         "user:balajiii",
+        "user:ajithkumar",
         "user:balaji"
       ],
       "ignored": [],
       "ignoredSpouses": [],
       "ignoredChildren": []
     },
+    "user:guru": {
+      "accepted": [
+        "user:praneshwar m b",
+        "user:balajiii",
+        "user:ajithkumar",
+        "user:balaji"
+      ],
+      "ignored": [],
+      "ignoredSpouses": [
+        "user:nila"
+      ],
+      "ignoredChildren": []
+    },
     "user:praneshwar m b": {
       "accepted": [
+        "user:lakshmi",
+        "user:nila",
+        "user:balajiii",
+        "user:ajithkumar",
         "user:balaji"
       ],
       "ignored": [],
@@ -907,7 +1130,7 @@
     "user:lakshmi": {
       "accepted": [
         "user:priyapranesh",
-        "user:balajiii"
+        "user:praneshwar m b"
       ],
       "ignored": [],
       "ignoredSpouses": [],
@@ -915,9 +1138,10 @@
     },
     "user:balajiii": {
       "accepted": [
+        "user:guru",
         "user:priyapranesh",
-        "user:lakshmi",
-        "user:balaji"
+        "user:praneshwar m b",
+        "user:nila"
       ],
       "ignored": [],
       "ignoredSpouses": [],
@@ -925,12 +1149,11 @@
     },
     "user:ajithkumar": {
       "accepted": [
-        "user:lakshmi",
+        "user:balajiii",
+        "user:nila",
         "user:guru",
-        "user:balaji",
-        "user:praneshwar m b",
         "user:priyapranesh",
-        "user:balajiii"
+        "user:praneshwar m b"
       ],
       "ignored": [],
       "ignoredSpouses": [],
@@ -938,9 +1161,12 @@
     },
     "user:balaji": {
       "accepted": [
-        "user:praneshwar m b",
+        "user:guru",
         "user:priyapranesh",
-        "user:balajiii"
+        "user:praneshwar m b",
+        "user:nila",
+        "user:balajiii",
+        "user:ajithkumar"
       ],
       "ignored": [],
       "ignoredSpouses": [],
@@ -948,10 +1174,11 @@
     },
     "user:nila": {
       "accepted": [
-        "user:balaji",
-        "user:praneshwar m b",
+        "user:guru",
         "user:priyapranesh",
-        "user:balajiii"
+        "user:praneshwar m b",
+        "user:balajiii",
+        "user:ajithkumar"
       ],
       "ignored": [],
       "ignoredSpouses": [],

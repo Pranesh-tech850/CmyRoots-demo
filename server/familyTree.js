@@ -1,15 +1,12 @@
 // server/familyTree.js
-// Family-tree data is stored in server/data/family-tree.json.
+// Family-tree data is stored in PostgreSQL.
 // Account and session data remain in PostgreSQL.
-const fs = require('fs');
-const path = require('path');
+const { readState, commit } = require('./familyTreeStore');
 const crypto = require('crypto');
 const { sendRequestEmail } = require('./mailer');
 const db = require('./db');
 const { getUserRelationships } = require('./relationshipService');
 
-const DATA_DIR = path.join(__dirname, 'data');
-const DATA_FILE = path.join(DATA_DIR, 'family-tree.json');
 const REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const FRONTEND_URL = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
 
@@ -20,35 +17,6 @@ const RELATIONS = {
   Spouse: { kind: 'spouse' }, Husband: { kind: 'spouse', gender: 'M' }, Wife: { kind: 'spouse', gender: 'F' },
 };
 
-function emptyState() { return { version: 0, persons: {}, relationships: [], requests: [] }; }
-function ensureStorage() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(DATA_FILE)) fs.writeFileSync(DATA_FILE, JSON.stringify(emptyState(), null, 2));
-}
-function readState() {
-  ensureStorage();
-  const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  return { version: Number(parsed.version) || 0, persons: parsed.persons || {}, relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [], requests: Array.isArray(parsed.requests) ? parsed.requests : [], dismissed: Array.isArray(parsed.dismissed) ? parsed.dismissed : [], views: parsed.views && typeof parsed.views === 'object' ? parsed.views : {} };
-}
-function writeState(state) {
-  ensureStorage();
-  const temp = `${DATA_FILE}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(state, null, 2));
-  fs.renameSync(temp, DATA_FILE);
-}
-function commit(fn) {
-  try {
-    const state = readState();
-    const result = fn(state);
-    if (typeof result === 'string') return { ok: false, error: result };
-    state.version += 1;
-    writeState(state);
-    return { ok: true, data: result };
-  } catch (err) {
-    console.error('Family tree update failed:', err);
-    return { ok: false, error: 'Could not update the family tree' };
-  }
-}
 function cleanName(v) { return String(v || '').replace(/\s+/g, ' ').trim().slice(0, 60); }
 function normName(v) { return cleanName(v).toLowerCase(); }
 function normEmail(v) { return String(v || '').trim().toLowerCase(); }
@@ -369,7 +337,7 @@ function clearIgnored(state, ids) {
   }
 }
 
-function respondSuggestion({
+async function respondSuggestion({
     viewerId,
     personId,
     accept,
@@ -379,7 +347,7 @@ function respondSuggestion({
     // Handle spouse suggestions
     if (suggestionType === "spouse") {
 
-        const state = readState();
+        const state = await readState();
 
         const candidates = spouseCandidatesFor(
             state,
@@ -396,7 +364,7 @@ function respondSuggestion({
         // Ignore spouse suggestion
         if (!accept) {
 
-            return commit(s => {
+            return await commit(s => {
 
                 const view = viewOf(s, viewerId);
 
@@ -422,7 +390,7 @@ function respondSuggestion({
             "Spouse";
 
         // Reuse existing request system
-        return createRequest({
+        return await createRequest({
             fromId: viewerId,
             subjectId: viewerId,
             toId: personId,
@@ -436,7 +404,7 @@ function respondSuggestion({
     // Handle parent-child suggestions
 if (suggestionType === "child") {
 
-    const state = readState();
+    const state = await readState();
 
     const candidates = parentCandidatesFor(
         state,
@@ -453,7 +421,7 @@ if (suggestionType === "child") {
     // Reject child suggestion
     if (!accept) {
 
-        return commit(s => {
+        return await commit(s => {
 
             const view = viewOf(s, viewerId);
 
@@ -477,7 +445,7 @@ if (suggestionType === "child") {
         person.gender === "M" ? "Son" : "Daughter";
 
     // Send confirmation request
-    return createRequest({
+    return await createRequest({
         fromId: viewerId,
         subjectId: viewerId,
         toId: personId,
@@ -495,7 +463,7 @@ if (suggestionType === "child") {
     }
 
     // Existing normal suggestion logic
-    return commit(s => {
+    return await commit(s => {
 
         if (!candidatesFor(s, viewerId).has(personId)) {
             return "This suggestion is no longer available";
@@ -561,8 +529,8 @@ function publicSnapshot(state) {
     requests: state.requests.map(({ token, ...r }) => ({ ...r })),
   };
 }
-function getSnapshot() { return publicSnapshot(readState()); }
-function broadcastTree(io) { io.emit('tree:state', getSnapshot()); }
+async function getSnapshot() { return publicSnapshot(await readState()); }
+async function broadcastTree(io) { io.emit('tree:state', await getSnapshot()); }
 function relationFor(subjectId, recipientId, relation) {
   const spec = RELATIONS[relation];
   if (!spec) return null;
@@ -675,7 +643,7 @@ function hasPendingPair(state, a, b) {
      (r.subjectId === b && r.toId === a)));
 }
 
-function createRequest({ fromId, subjectId, toId, toEmail, toName, relation }) {
+async function createRequest({ fromId, subjectId, toId, toEmail, toName, relation }) {
   if (!RELATIONS[relation]) return { ok: false, error: 'Unknown relationship' };
   if (!fromId || fromId === toId) return { ok: false, error: 'Invalid people' };
   subjectId = subjectId || fromId;
@@ -683,7 +651,7 @@ function createRequest({ fromId, subjectId, toId, toEmail, toName, relation }) {
   const email = normEmail(toEmail);
   if (!toId && !isEmail(email)) return { ok: false, error: 'Please enter a valid email address' };
   let created = null;
-  const result = commit(s => {
+  const result = await commit(s => {
     const sender = s.persons[fromId]; const subject = s.persons[subjectId];
     if (!sender || !subject || !isUserId(fromId)) return 'Your account or selected family member was not found';
     if (!connectedTo(s, fromId).has(subjectId)) return 'You can only create requests for your own connected family';
@@ -720,12 +688,12 @@ function createRequest({ fromId, subjectId, toId, toEmail, toName, relation }) {
   return result.ok ? { ok: true, request: created } : result;
 }
 
-function addRelative({ requesterId, ownerId, relation, name }) {
+async function addRelative({ requesterId, ownerId, relation, name }) {
   const clean = cleanName(name); const spec = RELATIONS[relation];
   if (!spec) return { ok: false, error: 'Unknown relationship' };
   if (!clean) return { ok: false, error: 'Please enter a name' };
   let person = null;
-  const result = commit(s => {
+  const result = await commit(s => {
     if (!s.persons[requesterId] || !s.persons[ownerId]) return 'Person no longer exists';
     if (!connectedTo(s, requesterId).has(ownerId)) return 'You can only add relatives to your connected family';
     if (findByName(s, clean)) return 'A person with this name already exists';
@@ -754,7 +722,7 @@ function resetDisconnectedSuggestions(state) {
         saveView(state, viewerId, view);
     }
 }
-function removeRelation({ ownerId, personId }) {
+async function removeRelation({ ownerId, personId }) {
 
     if (!personId || personId === ownerId) {
         return {
@@ -763,7 +731,7 @@ function removeRelation({ ownerId, personId }) {
         };
     }
 
-    return commit(s => {
+    return await commit(s => {
 
         if (!s.persons[ownerId] || !s.persons[personId]) {
             return "Person not found";
@@ -815,8 +783,8 @@ function removeRelation({ ownerId, personId }) {
         return null;
     });
 }
-function syncMembers(members = []) {
-  return commit(s => {
+async function syncMembers(members = []) {
+  return await commit(s => {
     for (const member of members) {
       const name = cleanName(member.name); const email = normEmail(member.email);
       if (!name || !isEmail(email)) continue;
@@ -842,9 +810,9 @@ function syncMembers(members = []) {
     return null;
   });
 }
-function removeMembers(names = []) {
+async function removeMembers(names = []) {
   const targets = new Set(names.map(normName));
-  return commit(s => {
+  return await commit(s => {
     const ids = Object.values(s.persons).filter(p => isUserId(p.id) && targets.has(normName(p.name))).map(p => p.id);
     ids.forEach(id => delete s.persons[id]); const removed = new Set(ids);
     s.relationships = s.relationships.filter(r => !removed.has(r.a) && !removed.has(r.b));
@@ -852,63 +820,71 @@ function removeMembers(names = []) {
     return null;
   });
 }
-function getConnectedNames(username) {
-  const s = readState(); const id = userId(username); if (!s.persons[id]) return [];
+async function getConnectedNames(username) {
+  const s = await readState(); const id = userId(username); if (!s.persons[id]) return [];
   return [...connectedTo(s, id)].map(pid => s.persons[pid]).filter(Boolean).map(p => p.name);
 }
 
 async function deliverInvitation(request, senderEmail) {
-  const s = readState(); const sender = s.persons[request.fromId]; const subject = s.persons[request.subjectId];
+  const s = await readState(); const sender = s.persons[request.fromId]; const subject = s.persons[request.subjectId];
   const link = `${FRONTEND_URL}/?token=${encodeURIComponent(request.token)}`;
   return sendRequestEmail({ to: request.toEmail, toName: request.toName, fromName: sender?.name || 'A CmyRoots member', fromEmail: senderEmail || sender?.email || '', subjectName: subject?.name || null, relation: request.relation, link, isRegistered: Boolean(await accountFor(request.toEmail)) });
 }
 
 function registerTreeHandlers(io, socket) {
   const fromId = userId(socket.username);
-  socket.on('tree:get', ack => { if (typeof ack === 'function') ack(getSnapshot()); });
-  socket.on('tree:addRelative', (payload = {}, ack) => {
-    const result = addRelative({ requesterId: fromId, ownerId: payload.personId, relation: payload.relation, name: payload.name });
-    if (result.ok) broadcastTree(io);
+  const on = (event, handler) => socket.on(event, async (...args) => {
+    try { await handler(...args); }
+    catch (error) {
+      console.error(event, error);
+      const ack = args[args.length - 1];
+      if (typeof ack === 'function') ack({ ok: false, error: 'Family tree operation failed' });
+    }
+  });
+  on('tree:get', async ack => { if (typeof ack === 'function') ack(await getSnapshot()); });
+  on('tree:addRelative', async (payload = {}, ack) => {
+    const result = await addRelative({ requesterId: fromId, ownerId: payload.personId, relation: payload.relation, name: payload.name });
+    if (result.ok) await broadcastTree(io);
     if (typeof ack === 'function') ack(result.ok ? { ok: true, person: result.person } : result);
   });
-  socket.on('tree:sendRequest', async (payload = {}, ack) => {
-    const result = createRequest({ fromId, subjectId: payload.subjectId || fromId, toId: payload.toId, toEmail: payload.toEmail, toName: payload.toName, relation: payload.relation });
+  on('tree:sendRequest', async (payload = {}, ack) => {
+    const result = await createRequest({ fromId, subjectId: payload.subjectId || fromId, toId: payload.toId, toEmail: payload.toEmail, toName: payload.toName, relation: payload.relation });
     if (!result.ok) { if (typeof ack === 'function') ack(result); return; }
     try {
       await deliverInvitation(result.request, socket.email);
-      broadcastTree(io);
+      await broadcastTree(io);
       if (typeof ack === 'function') ack({ ok: true, request: { id: result.request.id, status: 'pending' } });
       // If recipient is currently connected, notify their dashboard too.
       if (result.request.toId) {
-        const recipient = readState().persons[result.request.toId];
+        const recipient = (await readState()).persons[result.request.toId];
         if (recipient) io.to(`user:${recipient.name}`).emit('tree:request', { ...result.request, token: undefined });
       }
     } catch (err) {
       console.error('Invitation email failed:', err);
-      commit(s => { const r = s.requests.find(x => x.id === result.request.id); if (r && r.status === 'pending') r.status = 'email_failed'; return null; });
+      await commit(s => { const r = s.requests.find(x => x.id === result.request.id); if (r && r.status === 'pending') r.status = 'email_failed'; return null; });
       if (typeof ack === 'function') ack({ ok: false, error: 'Request could not be emailed. Check SMTP settings and try again.' });
-      broadcastTree(io);
+      await broadcastTree(io);
     }
   });
-  socket.on('tree:respondRequest', (payload = {}, ack) => {
-    const result = respondToRequest({ requestId: payload.requestId, recipientId: fromId, accept: Boolean(payload.accept) });
-    if (result.ok) broadcastTree(io);
+  on('tree:respondRequest', async (payload = {}, ack) => {
+    const result = await respondToRequest({ requestId: payload.requestId, recipientId: fromId, accept: Boolean(payload.accept) });
+    if (result.ok) await broadcastTree(io);
     if (typeof ack === 'function') ack(result);
   });
-  socket.on('tree:cancelRequest', (payload = {}, ack) => {
-    const result = commit(s => {
+  on('tree:cancelRequest', async (payload = {}, ack) => {
+    const result = await commit(s => {
       const r = s.requests.find(x => x.id === payload.requestId && x.fromId === fromId && isLive(x));
-      if (!r) return 'Pending request not found'; r.status = 'cancelled'; return null;
+      if (!r) return 'Pending request not found'; r.status = 'cancelled'; r.respondedAt = Date.now(); return null;
     });
-    if (result.ok) broadcastTree(io);
+    if (result.ok) await broadcastTree(io);
     if (typeof ack === 'function') ack(result.ok ? { ok: true } : result);
   });
- socket.on('tree:getSuggestions', (ack) => {
+ on('tree:getSuggestions', async (ack) => {
 
     if (typeof ack !== 'function') return;
 
     try {
-        const state = readState();
+        const state = await readState();
 
         const visible = [...visibleFor(state, fromId)];
 
@@ -964,7 +940,7 @@ function registerTreeHandlers(io, socket) {
         });
     }
 });
- socket.on("tree:respondSuggestion", (payload = {}, ack) => {
+ on("tree:respondSuggestion", async (payload = {}, ack) => {
 
     if (typeof payload.accept !== "boolean") {
 
@@ -978,7 +954,7 @@ function registerTreeHandlers(io, socket) {
         return;
     }
 
-    const result = respondSuggestion({
+    const result = await respondSuggestion({
         viewerId: fromId,
         personId: payload.personId,
         accept: payload.accept,
@@ -987,7 +963,7 @@ function registerTreeHandlers(io, socket) {
 
     if (result.ok) {
 
-        broadcastTree(io);
+        await broadcastTree(io);
 
         console.log("Suggestion response:", {
             viewerId: fromId,
@@ -1014,14 +990,14 @@ function registerTreeHandlers(io, socket) {
         } : result);
     }
 });
-  socket.on('tree:removeRelation', (payload = {}, ack) => {
-    const result = removeRelation({ ownerId: fromId, personId: payload.personId });
-    if (result.ok) broadcastTree(io);
+  on('tree:removeRelation', async (payload = {}, ack) => {
+    const result = await removeRelation({ ownerId: fromId, personId: payload.personId });
+    if (result.ok) await broadcastTree(io);
     if (typeof ack === 'function') ack(result.ok ? { ok: true } : result);
   });
 }
-function respondToRequest({ requestId, recipientId, email, accept }) {
-  return commit(s => {
+async function respondToRequest({ requestId, recipientId, email, accept }) {
+  return await commit(s => {
     const r = s.requests.find(x => x.id === requestId && isLive(x));
     if (!r) return 'Invitation not found or expired';
     // The account that is logged in and answering IS the recipient (never a stale account with the same email).
@@ -1029,7 +1005,7 @@ function respondToRequest({ requestId, recipientId, email, accept }) {
     const recipient = answering && normEmail(answering.email) === normEmail(r.toEmail) ? answering
       : (r.toId ? s.persons[r.toId] : findByEmail(s, email || ''));
     if (!recipient || (recipient.id !== recipientId && normEmail(recipient.email) !== normEmail(email))) return 'This invitation belongs to another email address';
-    if (!accept) { r.status = 'rejected'; return null; }
+    if (!accept) { r.status = 'rejected'; r.respondedAt = Date.now(); return null; }
     if (recipient.id === r.subjectId) return 'A person cannot be related to themselves';
     r.toId = recipient.id;
     const subject = s.persons[r.subjectId];
@@ -1044,8 +1020,8 @@ function respondToRequest({ requestId, recipientId, email, accept }) {
 }
 // Accept / reject straight from the emailed link. NO login needed for people who already
 // have an account (the secret link only went to their email). Accepting REQUIRES an account.
-function respondByToken({ token, accept, recipientId }) {
-  return commit(s => {
+async function respondByToken({ token, accept, recipientId }) {
+  return await commit(s => {
     const r = s.requests.find(x => x.token === token && isLive(x));
     if (!r) return 'This invitation is invalid, already answered, or expired';
     if (!accept) { r.status = 'rejected'; r.respondedAt = Date.now(); return null; }
@@ -1067,10 +1043,13 @@ function respondByToken({ token, accept, recipientId }) {
   });
 }
 function registerTreeRoutes(app, io, requireAuth) {
+  const wrap = handler => async (req, res, next) => {
+    try { await handler(req, res); } catch (error) { next(error); }
+  };
   // PUBLIC preview (no login). The 64-char token is the secret, so only the person who
   // received the email can call it. Lets the login/signup screen explain what to do.
-  app.get('/api/tree/invite/:token/info', async (req, res) => {
-    const s = readState(); const r = s.requests.find(x => x.token === req.params.token && isLive(x));
+  app.get('/api/tree/invite/:token/info', wrap(async (req, res) => {
+    const s = await readState(); const r = s.requests.find(x => x.token === req.params.token && isLive(x));
     if (!r) return res.status(404).json({ error: 'This invitation is invalid, already used, or expired' });
     const sender = s.persons[r.fromId]; const subject = s.persons[r.subjectId];
     return res.json({ invite: {
@@ -1079,12 +1058,12 @@ function registerTreeRoutes(app, io, requireAuth) {
       relation: r.relation, toEmail: r.toEmail, toName: r.toName || '',
       registered: Boolean(await accountFor(r.toEmail)),
     } });
-  });
+  }));
   // PUBLIC accept / reject from the email link (no login or signup required).
-  app.post('/api/tree/invite/:token/:action', async (req, res) => {
+  app.post('/api/tree/invite/:token/:action', wrap(async (req, res) => {
     const { token, action } = req.params;
     if (!['accept', 'reject'].includes(action)) return res.status(400).json({ error: 'Invalid invitation action' });
-    const pending = readState().requests.find(x => x.token === token && isLive(x));
+    const pending = (await readState()).requests.find(x => x.token === token && isLive(x));
     if (!pending) return res.status(404).json({ error: 'This invitation is invalid, already answered, or expired' });
 
     let acceptingId;
@@ -1099,36 +1078,46 @@ function registerTreeRoutes(app, io, requireAuth) {
         });
       }
       // make sure the account exists as a person in the tree before linking
-      syncMembers([{ name: account.username, email: account.email, gender: account.gender }]);
+      const synced = await syncMembers([{ name: account.username, email: account.email, gender: account.gender }]);
+      if (!synced.ok) return res.status(500).json({ error: synced.error });
       acceptingId = userId(account.username);
     }
 
-    const result = respondByToken({ token, accept: action === 'accept', recipientId: acceptingId });
+    const result = await respondByToken({ token, accept: action === 'accept', recipientId: acceptingId });
     if (!result.ok) {
       if (result.error === 'NO_ACCOUNT') return res.status(409).json({ code: 'NO_ACCOUNT', email: pending.toEmail, error: "You don't have an account in CmyRoots. Please create an account with this email, then accept the relation." });
       return res.status(400).json({ error: result.error });
     }
-    broadcastTree(io);
+    await broadcastTree(io);
     return res.json({ ok: true, status: action === 'accept' ? 'accepted' : 'rejected', hasAccount: action === 'accept' });
-  });
-  app.get('/api/tree/request/:token', requireAuth, (req, res) => {
-    const s = readState(); const r = s.requests.find(x => x.token === req.params.token && isLive(x));
+  }));
+  app.get('/api/tree/request/:token', requireAuth, wrap(async (req, res) => {
+    const s = await readState(); const r = s.requests.find(x => x.token === req.params.token && isLive(x));
     if (!r) return res.status(404).json({ error: 'Invitation not found or expired' });
     if (normEmail(r.toEmail) !== normEmail(req.user.email)) return res.status(403).json({ error: 'This invitation was sent to a different email address' });
     const sender = s.persons[r.fromId]; const subject = s.persons[r.subjectId];
     return res.json({ request: { id: r.id, fromName: sender?.name || 'A CmyRoots member', subjectName: subject?.name || 'their family member', relation: r.relation, toName: r.toName, status: r.status } });
-  });
-  app.post('/api/tree/request/:token/:action', requireAuth, (req, res) => {
+  }));
+  app.post('/api/tree/request/:token/:action', requireAuth, wrap(async (req, res) => {
     const { token, action } = req.params;
     if (!['accept', 'reject'].includes(action)) return res.status(400).json({ error: 'Invalid invitation action' });
-    const s = readState(); const found = s.requests.find(x => x.token === token && isLive(x));
+    const s = await readState(); const found = s.requests.find(x => x.token === token && isLive(x));
     if (!found) return res.status(404).json({ error: 'Invitation not found or expired' });
     if (normEmail(found.toEmail) !== normEmail(req.user.email)) return res.status(403).json({ error: 'This invitation was sent to a different email address' });
-    const result = respondToRequest({ requestId: found.id, recipientId: userId(req.username), email: req.user.email, accept: action === 'accept' });
+    const result = await respondToRequest({ requestId: found.id, recipientId: userId(req.username), email: req.user.email, accept: action === 'accept' });
     if (!result.ok) return res.status(400).json({ error: result.error });
-    broadcastTree(io);
+    await broadcastTree(io);
     return res.json({ ok: true, status: action === 'accept' ? 'accepted' : 'rejected' });
-  });
+  }));
 }
 
-module.exports = { registerTreeHandlers, registerTreeRoutes, syncMembers, getSnapshot, removeMembers, getConnectedNames };
+module.exports = { 
+    registerTreeHandlers, 
+    registerTreeRoutes, 
+    syncMembers, 
+    getSnapshot, 
+    removeMembers, 
+    getConnectedNames,
+    visibleFor,
+    userId 
+};

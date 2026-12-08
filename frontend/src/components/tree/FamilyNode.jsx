@@ -2,6 +2,7 @@ import React from "react";
 import { Handle, Position } from "@xyflow/react";
 import { User, Plus } from "lucide-react";
 
+
 const FamilyNode = ({ data }) => {
   const isEmpty = data.isEmpty;
 
