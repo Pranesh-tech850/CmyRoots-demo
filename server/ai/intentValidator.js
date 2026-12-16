@@ -134,6 +134,16 @@ function validateIntent(data) {
                 intent: "APP_HELP",
                 question: typeof data.question === "string" ? data.question.slice(0, 500) : ""
             };
+                    case "SUGGESTION_DETAIL": {
+            const index = Number(data.index);
+            return Number.isInteger(index) && index >= -1 && index < 100
+                ? { intent: "SUGGESTION_DETAIL", index }
+                : { intent: "SUGGESTIONS" };
+        }
+        case "SUGGESTIONS":
+        case "FAMILY_COUNT":
+        case "FAMILY_MEMBERS":
+        case "GREETING":
         case "FAMILY_COUNT":
         case "FAMILY_MEMBERS":
         case "GREETING":

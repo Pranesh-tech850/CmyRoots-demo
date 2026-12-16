@@ -50,6 +50,33 @@ function nameQuestion(text) {
   return name;
 }
 
+// "first", "2nd", "number 3", "suggestion two", "last" -> 0-based index (-1 = last)
+const ORDINALS = {
+  first: 0, "1st": 0, one: 0, second: 1, "2nd": 1, two: 1, third: 2, "3rd": 2, three: 2,
+  fourth: 3, "4th": 3, four: 3, fifth: 4, "5th": 4, five: 4, sixth: 5, "6th": 5, six: 5,
+  seventh: 6, "7th": 6, seven: 6, eighth: 7, "8th": 7, eight: 7, ninth: 8, "9th": 8, nine: 8,
+  tenth: 9, "10th": 9, ten: 9, last: -1,
+};
+
+function suggestionIndex(text) {
+  const num = text.match(/\b(?:number|no|suggestion|#)\s*(\d{1,2})\b/);
+  if (num) return Math.max(0, Number(num[1]) - 1);
+  const word = text.match(/\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|seventh|7th|eighth|8th|ninth|9th|tenth|10th|last)\b/) ||
+    text.match(/\bsuggestions?\s+(one|two|three|four|five|six|seven|eight|nine|ten)\b/);
+  return word ? ORDINALS[word[1]] : null;
+}
+
+// "who are all in my suggestions", "show my suggested people", "how is the first suggestion connected to me"
+function suggestionIntent(text) {
+  if (!/\bsuggest(?:ed|ion|ions)?\b/.test(text)) return null;
+  const index = suggestionIndex(text);
+  if (index !== null) return { intent: "SUGGESTION_DETAIL", index };
+  // "how is Ravi related to me in my suggestions" is about Ravi, not the whole list
+  const withoutTail = text.replace(/\s+(?:in|from) (?:my )?suggest(?:ed|ions?)(?: list)?$/, "");
+  if (/\b(related|connected|relation)\b/.test(text) && !/\bsuggest/.test(withoutTail)) return null;
+  return { intent: "SUGGESTIONS" };
+}
+
 function relationIntent(relation, corrected) {
   const paths = RELATIONSHIP_MAP[relation];
   const extra = corrected ? { interpretedAs: relation } : {};
@@ -84,6 +111,10 @@ function detectIntent(message) {
     return { intent: "APP_HELP", question: message.trim().slice(0, 500) };
   }
 
+  // 2b. The dashboard's "Suggestions" (how-to questions about them were answered by APP_HELP above)
+  const suggestion = suggestionIntent(text);
+  if (suggestion) return suggestion;
+
   // 3. Family count
   if (/\bhow many\b.*\b(family|members?|relatives?|people)\b/.test(text) || /^count (my )?(family|relatives)( members)?$/.test(text)) {
     return { intent: "FAMILY_COUNT" };
@@ -105,7 +136,8 @@ function detectIntent(message) {
 
   // 6. Named relationship
   const named =
-    text.match(/^how is (.+) related to me$/) ||
+    text.match(/^how is (.+?) (?:related|connected) (?:to|with) me(?: in my suggestions?)?$/) ||
+    text.match(/^how (.+?) is (?:related|connected) (?:to|with) me$/) ||
     text.match(/^how am i related to (.+)$/) ||
     text.match(/^what is my relation(?:ship)? (?:with|to) (.+)$/) ||
     text.match(/^(?:who|what) is (.+) to me$/) ||

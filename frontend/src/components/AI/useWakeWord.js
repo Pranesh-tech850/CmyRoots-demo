@@ -8,22 +8,14 @@
 
 import { useEffect, useRef, useState } from "react";
 
+// Speech engines hear "cMyRoots" in many ways ("see my routes", "c my roots",
+// "semi roots", "CMY roots"...). wakePhrase.js understands all of them.
+import { findWake } from "./wakePhrase";
+
 const SpeechRecognition =
     typeof window !== "undefined"
         ? window.SpeechRecognition || window.webkitSpeechRecognition
         : undefined;
-
-// Speech engines hear "cMyRoots" in many ways: "c my roots", "see my roots", "sea my root", "cmyroots"
-const WAKE_PATTERN =
-    /\b(hey|hi|hai|ok|okay|hello)\s+(c|see|sea|si|she|cm|cee)?\s*-?\s*(my|mai|me)\s*(roots?|routes?|ruts?)\b/i;
-const WAKE_PATTERN_JOINED = /\b(hey|hi|hai|ok|okay|hello)\s+(c?my\s?roots?|cmyroots?)\b/i;
-
-function findWake(transcript) {
-    const text = String(transcript || "").toLowerCase().replace(/[^\p{L}\s-]/gu, " ").replace(/\s+/g, " ");
-    const match = text.match(WAKE_PATTERN) || text.match(WAKE_PATTERN_JOINED);
-    if (!match) return null;
-    return text.slice(match.index + match[0].length).trim();
-}
 
 export default function useWakeWord({ enabled, paused, lang = "en-IN", onWake }) {
 
@@ -55,7 +47,7 @@ export default function useWakeWord({ enabled, paused, lang = "en-IN", onWake })
             recognition.lang = lang;
             recognition.continuous = true;
             recognition.interimResults = true;
-            recognition.maxAlternatives = 3;
+            recognition.maxAlternatives = 5; // more guesses = better chance one of them is the wake phrase
 
             recognition.onstart = () => {
                 setActive(true);
@@ -68,7 +60,6 @@ export default function useWakeWord({ enabled, paused, lang = "en-IN", onWake })
 
                     for (let j = 0; j < result.length; j++) {
                         const command = findWake(result[j].transcript);
-                        console.log(result[j].transcript);
                         if (command === null) continue;
 
                         // Wait for the final result if the user is still speaking a command

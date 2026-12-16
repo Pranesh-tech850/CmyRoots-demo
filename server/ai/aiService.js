@@ -13,6 +13,7 @@ const { parseDraftReply } = require("./actionParser");
 const { buildRequestDraft } = require("./requestActions");
 const { validateIntent } = require("./intentValidator");
 const { formatConnections } = require("./connectionFormatter");
+const { findWake } = require("./wakePhrase");
 
 const {
     getFamilyContext,
@@ -22,7 +23,8 @@ const {
     findRelationship,
     getConnectionPath,
     getFamilyCount,
-    getFamilyMembers
+    getFamilyMembers,
+    getSuggestions
 } = require("./familyTools");
 
 const UNKNOWN_ANSWER =
@@ -31,6 +33,8 @@ const UNKNOWN_ANSWER =
 
 const GEMINI_DAILY_LIMIT = Number(process.env.AI_GEMINI_DAILY_LIMIT) || 50;
 const geminiUsage = new Map(); // username -> { day, count }   (use Redis when running several servers)
+
+const GREETING_ANSWER = "Hi! How can I help you?";
 
 function geminiEnabled(allowExternalTest) {
     return (
@@ -148,6 +152,69 @@ function formatRelationship(data, intent) {
     return `${spelling}${data.name} ${is} your ${data.relation}${route}.${basis}${tree}`;
 }
 
+// ---------- Suggestions ("who are all in my suggestions?") ----------
+
+const NO_SUGGESTIONS =
+    "You have no suggestions right now. New suggestions appear when your relatives add their family members.";
+
+const ORDINAL_WORDS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+const ordinalWord = (i) => ORDINAL_WORDS[i] || `number ${i + 1}`;
+
+// "Ravi (your cousin, through Lakshmi)"  /  "Meena (possibly your wife, through Arun)"
+function suggestionLine(s) {
+    const via = s.viaName ? `through ${s.viaName}` : "";
+    if (!s.relation) return via ? `${s.name} (${via})` : s.name;
+    const rel = s.type === "person" ? `your ${s.relation}` : `possibly your ${s.relation}`;
+    return `${s.name} (${rel}${via ? `, ${via}` : ""})`;
+}
+
+function formatSuggestions(list) {
+    if (!list.length) return NO_SUGGESTIONS;
+
+    const shown = list.slice(0, 8).map(suggestionLine);
+    const more = list.length > shown.length ? ` and ${list.length - shown.length} more` : "";
+    const intro = list.length === 1
+        ? "You have 1 suggestion: "
+        : `You have ${list.length} suggestions: `;
+
+    return `${intro}${joinNames(shown)}${more}. ` +
+        `Ask "How is the first suggestion connected to me?" to hear the full path, ` +
+        `or open Suggestions on the dashboard to add them.`;
+}
+
+function formatSuggestionDetail(list, index) {
+    if (!list.length) return { answer: NO_SUGGESTIONS, data: null };
+
+    const position = index === -1 ? list.length - 1 : index;
+    const pick = list[position];
+
+    if (!pick) {
+        return {
+            answer: `You have only ${list.length} ${list.length === 1 ? "suggestion" : "suggestions"}: ` +
+                `${joinNames(list.map(s => s.name))}. Which one do you want to know about?`,
+            data: null
+        };
+    }
+
+    const label = `Your ${ordinalWord(position)} suggestion is ${pick.name}. `;
+
+    if (!pick.found) {
+        return {
+            answer: label + (pick.viaName ? `${pick.name} is connected to you through ${pick.viaName}.` : "") +
+                ` Open Suggestions on the dashboard to add ${pick.name}.`,
+            data: null
+        };
+    }
+
+    // Describe the path with what it proves, then the dashboard's guess for spouse / child suggestions
+    const data = { ...pick, relation: pick.pathLabel || pick.relation };
+    const maybe = pick.type !== "person" && pick.relation && pick.relation !== data.relation
+        ? ` ${pick.name} may be your ${pick.relation}. Accept the suggestion to send a request.`
+        : "";
+
+    return { answer: label + formatRelationship(data, "CONNECTION_PATH") + maybe, data };
+}
+
 function isDraft(draft) {
     return draft && typeof draft === "object" && draft.type === "relationship_request";
 }
@@ -182,6 +249,16 @@ async function processMessage(
             const result = await buildRequestDraft(username, merged);
             return { intent: "RELATIONSHIP_REQUEST", source: "local", answer: result.answer, connections: [], action: result.action };
         }
+    }
+
+    // "Hey cMyRoots" (heard as "hey see my routes" etc.) in front of a question:
+    // answer the question; on its own it is just a greeting.
+    const afterWake = findWake(message);
+    if (afterWake !== null) {
+        if (!afterWake) {
+            return { intent: "GREETING", source: "local", answer: GREETING_ANSWER, connections: [] };
+        }
+        message = afterWake;
     }
 
     let intent = detectIntent(message);
@@ -243,7 +320,7 @@ async function processMessage(
         return {
             intent: "GREETING",
             source,
-            answer: `Hello ${username}! Ask me about anyone in your family, for example "Who is my grandfather?"`,
+            answer: GREETING_ANSWER,
             connections: []
         };
     }
@@ -305,6 +382,28 @@ async function processMessage(
             answer = members.length
                 ? `Your family tree has ${joinNames(members.map(p => p.name))}.`
                 : "Your family tree has no relatives yet.";
+            break;
+        }
+
+                case "SUGGESTIONS": {
+            const list = await getSuggestions(username, context);
+            answer = formatSuggestions(list);
+            // One connection card per suggestion (first five)
+            data = {
+                found: list.length > 0,
+                matches: list
+                    .filter(s => s.found)
+                    .slice(0, 5)
+                    .map(s => ({ ...s, relation: s.pathLabel || s.relation }))
+            };
+            break;
+        }
+
+        case "SUGGESTION_DETAIL": {
+            const list = await getSuggestions(username, context);
+            const detail = formatSuggestionDetail(list, intent.index);
+            answer = detail.answer;
+            data = detail.data;
             break;
         }
 

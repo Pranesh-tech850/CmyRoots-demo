@@ -20,6 +20,7 @@ import { sendAIMessage, confirmAIAction } from "./aiApi";
 import useSpeechRecognition from "./useSpeechRecognition";
 import useSpeechSynthesis from "./useSpeechSynthesis";
 import useWakeWord from "./useWakeWord";
+import { findWake } from "./wakePhrase";
 import "./AIAssistant.css";
 
 const LANGUAGES = [
@@ -50,6 +51,9 @@ const SHOW_SOURCE = true;
 // Short voice/text replies to an open request card
 const YES = /^(yes|yeah|yep|yup|ok|okay|confirm|send|send it|go ahead|do it|sure|sari|seri|aama|aamaa|haan|correct)\b[\s.!]*(please|pls)?[\s.!]*$/i;
 const NO = /^(no|nope|cancel|cancel it|stop|don't send|dont send|venaam|vendam|vendaam|illa)\b[\s.!]*$/i;
+
+// Reply when the user only says "Hey cMyRoots"
+const WAKE_REPLY = "Hi! How can I help you?";
 
 let nextId = 1;
 const newId = () => nextId++;
@@ -90,6 +94,7 @@ export default function AIAssistant() {
         "Who is my father?",
         "Who is my grandfather?",
         "Add my brother",
+        "Who are all in my suggestions?",  
         "How do I create my family tree?"
     ];
 
@@ -157,23 +162,37 @@ export default function AIAssistant() {
 
     const handleSend = useCallback(async (text) => {
 
-        const message = String(text || "").trim();
+        let message = String(text || "").trim();
 
         if (!message || message.length > 500 || requestRef.current) {
             return;
         }
 
         speech.cancel();
+        console.log(speech.voiceName);
+
+        // "Hey cMyRoots" typed or spoken in front of a question: keep only the question.
+        // On its own it gets the friendly reply without asking the server.
+        const afterWake = findWake(message);
+        if (afterWake !== null) {
+            addUserMessage(message);
+            setInput("");
+            if (!afterWake) {
+                addAssistantMessage(WAKE_REPLY, [], { source: "local" });
+                return;
+            }
+            message = afterWake;
+        } else {
+            addUserMessage(message);
+        }
 
         // "yes" / "cancel" while a request card is open
         if (pendingRef.current && YES.test(message)) {
-            addUserMessage(message);
             setInput("");
             confirmPending();
             return;
         }
         if (pendingRef.current && NO.test(message)) {
-            addUserMessage(message);
             setInput("");
             cancelPending();
             return;
@@ -181,11 +200,6 @@ export default function AIAssistant() {
 
         const controller = new AbortController();
         requestRef.current = controller;
-
-        setMessages(prev => [
-            ...prev,
-            { id: newId(), role: "user", content: message }
-        ]);
 
         setInput("");
         setLoading(true);
@@ -237,16 +251,31 @@ export default function AIAssistant() {
         if (voice.listening) setMicStarting(false);
     }, [voice.listening]);
 
-    // "Hey cMyRoots": opens the assistant. "Hey cMyRoots, who is my father?" also asks the question.
+    // "Hey cMyRoots": opens the assistant and answers "Hi! How can I help you?",
+    // then listens for the question. "Hey cMyRoots, who is my father?" asks it straight away.
     const handleWake = useCallback((command) => {
         setIsOpen(true);
         speech.cancel();
 
-        if (command && command.split(" ").length >= 2) {
+        if (command && command.split(/\s+/).length >= 2) {
             handleSend(command);
-        } else {
-            startMic();
+            return;
         }
+
+        setMessages(prev => [...prev, { id: newId(), role: "assistant", content: WAKE_REPLY, connections: [] }]);
+
+        // Start the mic once the greeting has been said (with a fallback in case
+        // the browser blocks speech before the user has clicked on the page)
+        let started = false;
+        const listen = () => {
+            if (started) return;
+            started = true;
+            clearTimeout(fallback);
+            startMic();
+        };
+        setMicStarting(true); // keeps the wake word paused while greeting
+        const fallback = setTimeout(listen, 4000);
+        speech.speak(WAKE_REPLY, { onEnd: listen });
     }, [handleSend, speech, startMic]);
 
     const wake = useWakeWord({
@@ -530,7 +559,7 @@ export default function AIAssistant() {
                             aria-label="Your family question"
                             maxLength={500}
                             autoComplete="off"
-                        /> 
+                        />
 
                         <button
                             type="submit"

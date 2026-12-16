@@ -19,6 +19,11 @@ FIND_RELATIONSHIP        how a named person is related to the user
 CONNECTION_PATH          the connection path to a named person
 FAMILY_COUNT
 FAMILY_MEMBERS
+SUGGESTIONS              who is in the user's suggested connections list
+SUGGESTION_DETAIL        how one suggestion is connected, by position:
+                         {"intent":"SUGGESTION_DETAIL","index":0} is the first,
+                         1 the second, -1 the last
+                         
 APP_HELP                 how to use the cMyRoots app (create a tree, add or
                          remove relatives, invitations, requests, profile,
                          messages, suggestions, voice, settings)

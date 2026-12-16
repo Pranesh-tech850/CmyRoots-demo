@@ -57,7 +57,7 @@ function formatConnections(intent, data) {
     const connections = [];
 
     switch (intent) {
-
+        case "SUGGESTIONS":
         case "FIND_RELATION":
         case "FIND_RELATION_BY_PATH":
         case "FIND_RELATION_BY_LABEL": {
@@ -97,6 +97,7 @@ function formatConnections(intent, data) {
             break;
         }
 
+        case "SUGGESTION_DETAIL": 
         case "FIND_RELATIONSHIP":
         case "CONNECTION_PATH": {
 

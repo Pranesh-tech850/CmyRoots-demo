@@ -2,6 +2,7 @@
 // Not every browser supports it: check `supported` and hide the mic button if false.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { cleanTranscript } from "./wakePhrase";
 
 const SpeechRecognition =
     typeof window !== "undefined"
@@ -65,7 +66,7 @@ export default function useSpeechRecognition({ lang = "en-IN", onResult } = {}) 
                 if (event.results[i].isFinal) finalText += text;
                 else interim += text;
             }
-            setTranscript((finalText + interim).trim());
+            setTranscript(cleanTranscript(finalText + interim));
         };
 
         recognition.onerror = (event) => {
@@ -77,7 +78,7 @@ export default function useSpeechRecognition({ lang = "en-IN", onResult } = {}) 
         recognition.onend = () => {
             setListening(false);
             recognitionRef.current = null;
-            const text = finalText.trim();
+            const text = cleanTranscript(finalText);
             if (text) onResultRef.current?.(text.slice(0, 500));
         };
 

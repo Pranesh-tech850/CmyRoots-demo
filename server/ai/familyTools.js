@@ -15,9 +15,11 @@
 
 const { readState } = require("../familyTreeStore");
 const { RELATIONSHIP_MAP } = require("./relationshipMap");
+const { visibleFor, connectedTo, userId, suggestionsFor } = require("../familyTree");
+const { getUserRelationships } = require("../relationshipService");
 const { editDistance } = require("./textNormalizer");
 const { ConfirmedGraph, word } = require("../relationships/confirmedGraph");
-const { visibleFor, connectedTo, userId } = require("../familyTree");
+
 
 const MAX_FRONTIER = 1000;
 
@@ -54,7 +56,8 @@ async function getFamilyContext(username) {
         r => persons[r.a] && persons[r.b]
     );
 
-    return {
+       return {
+        state,
         viewerId,
         viewerName: state.persons[viewerId].name,
         persons,
@@ -365,6 +368,49 @@ async function findRelationship(username, personName, context = null) {
             : null
     };
 }
+/**
+ * The people shown under "Suggestions" on the dashboard (same list, same order),
+ * each with the path that connects them to the user.
+ */
+async function getSuggestions(username, context = null) {
+
+    const ctx = context || await getFamilyContext(username);
+    const list = suggestionsFor(ctx.state, ctx.viewerId, getUserRelationships(ctx.state, ctx.viewerId));
+    const search = ctx.graph.searchFrom(ctx.viewerId);
+
+    return list.map((s, index) => {
+        let described = null;
+        try {
+            described =
+                ctx.graph.describeFrom(search, ctx.viewerId, s.personId) ||
+                ctx.likelyGraph.describe(ctx.viewerId, s.personId);
+        } catch {
+            described = null; // person outside the connected family: list them without a path
+        }
+
+        return {
+            found: Boolean(described),
+            index,
+            id: s.personId,
+            name: s.personName,
+            type: s.suggestionType,            // "person" | "spouse" | "child"
+            viaName: s.viaName || "",
+            relation: s.relation || described?.label || null,  // what the dashboard shows
+            pathLabel: described?.label || null,               // what the path itself proves
+            basis: described?.basis || "derived",
+            depth: described?.depth ?? s.depth ?? null,
+            path: described?.path || [],
+            persons: described ? described.personPath.map(id => ctx.graph.name(id)) : [],
+            personIds: described?.personPath || [],
+            stepBases: described ? described.steps.map(step => step.basis) : [],
+            steps: described?.steps || [],
+            inYourTree: false,
+            matchedBy: null,
+            likelyReason: described ? likelyReason(ctx.likelyGraph, described.steps, described.personPath) : null,
+            likelyRelation: null
+        };
+    });
+}
 
 async function getConnectionPath(username, personName, context = null) {
     return findRelationship(username, personName, context);
@@ -372,6 +418,7 @@ async function getConnectionPath(username, personName, context = null) {
 
 module.exports = {
     FamilyProfileMissing,
+    getSuggestions,
     getFamilyContext,
     getFamilyMembers,
     getFamilyCount,

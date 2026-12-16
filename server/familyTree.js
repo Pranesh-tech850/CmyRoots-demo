@@ -1125,6 +1125,7 @@ module.exports = {
     broadcastTree,
     removeMembers, 
     getConnectedNames,
+    suggestionsFor,
     visibleFor,
     connectedTo,
     userId,
