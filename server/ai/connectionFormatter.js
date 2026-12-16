@@ -1,4 +1,9 @@
-function createConnection(name, relation, path, persons) {
+// server/ai/connectionFormatter.js
+// Turns lookup results into connection cards for the UI.
+// Each card says whether it is "confirmed" (one stored relationship) or
+// "derived" (calculated from confirmed relationships only).
+
+function createConnection(name, relation, path, persons, { basis = "derived", stepBases = [], inYourTree = true } = {}) {
 
     if (
         !Array.isArray(path) ||
@@ -18,19 +23,17 @@ function createConnection(name, relation, path, persons) {
         const currentPerson = persons[i];
         const nextPerson = persons[i + 1];
         const relationship = path[i];
+               const viaParent = stepBases[i] === "derived"
+            ? " (they share a confirmed parent)"
+            : stepBases[i] === "likely"
+                ? " (likely, through your sibling, not confirmed yet)"
+                : "";
 
-        if (i === 0) {
-
-            explanation.push(
-                `${nextPerson} is your ${relationship}.`
-            );
-
-        } else {
-
-            explanation.push(
-                `${nextPerson} is ${currentPerson}'s ${relationship}.`
-            );
-        }
+        explanation.push(
+            i === 0
+                ? `${nextPerson} is your ${relationship}${viaParent}.`
+                : `${nextPerson} is ${currentPerson}'s ${relationship}${viaParent}.`
+        );
     }
 
     return {
@@ -39,10 +42,11 @@ function createConnection(name, relation, path, persons) {
         path: [...path],
         persons: [...persons],
         depth: path.length,
-        explanation
+        explanation,
+        basis,
+        inYourTree
     };
 }
-
 
 function formatConnections(intent, data) {
 
@@ -62,15 +66,10 @@ function formatConnections(intent, data) {
 
             for (const person of data.matches || []) {
 
-                if (seen.has(person.id)) {
-                    continue;
-                }
+                if (seen.has(person.id)) continue;
 
                 const path = person.path || data.path;
-
-                if (!Array.isArray(path)) {
-                    continue;
-                }
+                if (!Array.isArray(path)) continue;
 
                 const relation =
                     person.relation ||
@@ -81,16 +80,16 @@ function formatConnections(intent, data) {
                     person.name,
                     relation,
                     path,
-                    person.persons
+                    person.persons,
+                    {
+                        basis: person.basis,
+                        stepBases: person.stepBases,
+                        inYourTree: person.inYourTree !== false
+                    }
                 );
 
                 if (connection) {
-
-                    connections.push({
-                        ...connection,
-                        basis: "stored-relationship-traversal"
-                    });
-
+                    connections.push(connection);
                     seen.add(person.id);
                 }
             }
@@ -105,16 +104,15 @@ function formatConnections(intent, data) {
                 data.name,
                 data.relation,
                 data.path,
-                data.persons
+                data.persons,
+                {
+                    basis: data.basis,
+                    stepBases: data.stepBases,
+                    inYourTree: data.inYourTree !== false
+                }
             );
 
-            if (connection) {
-
-                connections.push({
-                    ...connection,
-                    basis: "calculated-relationship"
-                });
-            }
+            if (connection) connections.push(connection);
 
             break;
         }

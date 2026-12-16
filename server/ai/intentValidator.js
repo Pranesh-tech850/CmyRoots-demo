@@ -1,4 +1,8 @@
 const { RELATIONSHIP_MAP } = require("./relationshipMap");
+const { REQUEST_RELATIONS } = require("./actionParser");
+
+const REQUEST_RELATION_VALUES = new Set(Object.values(REQUEST_RELATIONS));
+const shortText = (v, max) => (typeof v === "string" && v.trim() && v.length <= max ? v.trim() : null);
 
 const ALLOWED_RELATIONS = new Set([
     "father",
@@ -14,6 +18,8 @@ const ALLOWED_RELATIONS = new Set([
     "wife",
     "spouse"
 ]);
+
+
 
 function isValidPath(path) {
     return (
@@ -102,6 +108,32 @@ function validateIntent(data) {
                 personName: data.personName.trim()
             };
 
+
+                    // Prepare (not send) a relationship request
+        case "RELATIONSHIP_REQUEST": {
+            const rawRelation = typeof data.relation === "string" ? data.relation.trim() : "";
+            const relation = rawRelation
+                ? rawRelation.charAt(0).toUpperCase() + rawRelation.slice(1).toLowerCase()
+                : null;
+            const email = typeof data.email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(data.email.trim())
+                ? data.email.trim().toLowerCase()
+                : null;
+
+            return {
+                intent: "RELATIONSHIP_REQUEST",
+                relation: REQUEST_RELATION_VALUES.has(relation) ? relation : null,
+                relationWord: shortText(data.relationWord || (REQUEST_RELATION_VALUES.has(relation) ? null : rawRelation.toLowerCase()), 30),
+                personName: shortText(data.personName, 60),
+                email,
+                subjectName: shortText(data.subjectName, 60)
+            };
+        }
+
+         case "APP_HELP":
+            return {
+                intent: "APP_HELP",
+                question: typeof data.question === "string" ? data.question.slice(0, 500) : ""
+            };
         case "FAMILY_COUNT":
         case "FAMILY_MEMBERS":
         case "GREETING":

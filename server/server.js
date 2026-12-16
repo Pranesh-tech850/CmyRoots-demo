@@ -8,14 +8,19 @@ const cors = require("cors");
 const { Server } = require("socket.io");
 
 // Family tree
+// Family tree
 const {
   registerTreeHandlers,
   registerTreeRoutes,
   syncMembers,
-  getSnapshot,
   removeMembers,
   getConnectedNames,
+  broadcastTree,
+  connectedTo,
+  userId,
 } = require("./familyTree.js");
+
+const { readState } = require("./familyTreeStore");
 
 // Cookie-based authentication
 const {
@@ -115,6 +120,8 @@ const io = new Server(server, {
     methods: ["GET", "POST"],
   },
 });
+// Lets HTTP routes (e.g. the AI assistant's "send request") notify connected users
+app.set("io", io);
 
 
 /* =========================================================
@@ -134,7 +141,7 @@ registerAuthRoutes(app, {
     ]);
 
     if (!synced.ok) throw new Error(synced.error);
-    io.emit("tree:state", await getSnapshot());
+     await broadcastTree(io);
   },
 
 
@@ -144,7 +151,7 @@ registerAuthRoutes(app, {
 
     for (const socket of sockets) {
       // Disconnect only the socket belonging to this session.
-      if (socket.sessionId === session.session_id) {
+            if ((socket.data?.sessionId ?? socket.sessionId) === session.session_id) {
         socket.disconnect(true);
       }
     }
@@ -215,9 +222,41 @@ app.use("/api/ai", aiRoutes);
 ========================================================= */
 
 const onlineCount = {};
+let presenceTimer = null;
 
+async function sendPresence() {
+  try {
+    const online = Object.keys(onlineCount);
+    const state = await readState();
+    const sockets = await io.fetchSockets();
+    const perUser = new Map();
+
+    for (const s of sockets) {
+      const username = s.data?.username;
+      if (!username) continue;
+
+      if (!perUser.has(username)) {
+        const family = connectedTo(state, userId(username));
+        const names = new Set([username.toLowerCase()]);
+        for (const id of family) {
+          const name = state.persons[id]?.name;
+          if (name) names.add(name.toLowerCase());
+        }
+        perUser.set(username, online.filter((n) => names.has(n.toLowerCase())));
+      }
+
+      s.emit("presence", perUser.get(username));
+    }
+  } catch (err) {
+    console.error("Presence update failed:", err.message);
+  }
+}
+
+
+// Debounced so many connects/disconnects at once cause one update
 const broadcastPresence = () => {
-  io.emit("presence", Object.keys(onlineCount));
+  clearTimeout(presenceTimer);
+  presenceTimer = setTimeout(sendPresence, 300);
 };
 
 
@@ -249,7 +288,12 @@ io.use(async (socket, next) => {
     socket.userId = session.user_id;
     socket.email = session.email;
     socket.sessionId = session.session_id;
-
+   socket.data = {
+      username: session.username,
+      userId: session.user_id,
+      email: session.email,
+      sessionId: session.session_id,
+    };
     return next();
 
   } catch (err) {
@@ -641,10 +685,15 @@ io.on("connection", (socket) => {
      TYPING INDICATOR
   ======================================================= */
 
-  socket.on("typing", ({ to, isTyping }) => {
+   // Payload is validated: a missing payload used to throw and could crash the server.
+  socket.on("typing", (payload) => {
+    const { to, isTyping } = payload || {};
+
+    if (typeof to !== "string" || !to.trim() || to.length > 60) return;
+
     io.to(`user:${to}`).emit("typing", {
       from: username,
-      isTyping,
+      isTyping: Boolean(isTyping),
     });
   });
 

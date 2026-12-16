@@ -529,3 +529,225 @@
         transition: none !important;
     }
 }
+
+/* ---------- Voice controls and relationship basis ---------- */
+
+.cmr-ai-lang {
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(255, 255, 255, 0.15);
+    color: inherit;
+    border-radius: 8px;
+    padding: 4px 6px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.cmr-ai-lang option {
+    color: #1f2937;
+}
+
+.cmr-ai-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    opacity: 0.75;
+    cursor: pointer;
+}
+
+.cmr-ai-icon-btn.active,
+.cmr-ai-icon-btn:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.15);
+}
+
+.cmr-ai-mic {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    border: 1px solid #d1d5db;
+    border-radius: 50%;
+    background: #ffffff;
+    color: #374151;
+    cursor: pointer;
+}
+
+.cmr-ai-mic:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.cmr-ai-mic.listening {
+    border-color: #dc2626;
+    background: #fee2e2;
+    color: #dc2626;
+    animation: cmr-ai-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes cmr-ai-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.35); }
+    50% { box-shadow: 0 0 0 6px rgba(220, 38, 38, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cmr-ai-mic.listening { animation: none; }
+}
+
+.cmr-ai-listening {
+    font-style: italic;
+    opacity: 0.8;
+}
+
+.cmr-ai-replay {
+    display: inline-flex;
+    align-items: center;
+    margin-top: 6px;
+    padding: 2px 6px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #6b7280;
+    cursor: pointer;
+}
+
+.cmr-ai-replay:hover {
+    background: rgba(0, 0, 0, 0.06);
+    color: #111827;
+}
+
+.cmr-ai-voice-error {
+    margin: 0 12px 6px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: #fef2f2;
+    color: #b91c1c;
+    font-size: 12px;
+}
+
+.cmr-ai-path-note.confirmed {
+    color: #047857;
+}
+
+.cmr-ai-path-note.likely {
+    color: #92400e;
+    background: #fffbeb;
+    border-radius: 6px;
+    padding: 6px 8px;
+}
+/* ---------- "Hey cMyRoots" wake word ---------- */
+/* (.cmr-ai-launcher is position: fixed, so the dot can be placed absolutely inside it) */
+
+.cmr-ai-wake-dot {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #22c55e;
+    box-shadow: 0 0 0 2px #ffffff;
+    animation: cmr-ai-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cmr-ai-wake-dot { animation: none; }
+}
+
+.cmr-ai-wake-hint {
+    margin: 0 12px 6px;
+    font-size: 11px;
+    color: #65786a;
+    text-align: center;
+}
+/* ---------- Relationship request card ---------- */
+
+.cmr-ai-action-card {
+    margin-top: 10px;
+    padding: 12px;
+    border: 1px solid #cfe0d4;
+    border-radius: 12px;
+    background: #f6faf7;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cmr-ai-action-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: #284b3b;
+}
+
+.cmr-ai-action-subject,
+.cmr-ai-action-note,
+.cmr-ai-action-hint {
+    font-size: 12px;
+    color: #5b6b60;
+}
+
+.cmr-ai-action-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12px;
+    color: #374151;
+}
+
+.cmr-ai-action-field input,
+.cmr-ai-action-field select {
+    padding: 7px 9px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font-size: 13px;
+    background: #ffffff;
+    color: #111827;
+}
+
+.cmr-ai-action-field .missing {
+    border-color: #f59e0b;
+    background: #fffbeb;
+}
+
+.cmr-ai-action-buttons {
+    display: flex;
+    gap: 8px;
+    margin-top: 2px;
+}
+
+.cmr-ai-action-send,
+.cmr-ai-action-cancel {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.cmr-ai-action-send {
+    border: none;
+    background: #2f5a45;
+    color: #ffffff;
+}
+
+.cmr-ai-action-send:disabled {
+    background: #9fb5a8;
+    cursor: not-allowed;
+}
+
+.cmr-ai-action-cancel {
+    border: 1px solid #d1d5db;
+    background: #ffffff;
+    color: #374151;
+}

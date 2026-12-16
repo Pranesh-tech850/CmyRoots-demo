@@ -1,16 +1,32 @@
-// Access authorized family relationships
+// server/ai/familyTools.js
+// Read-only family lookups for the AI assistant.
+//
+// Rules:
+//  - Only confirmed relationships (family_relationships rows) are used.
+//    Pending requests and guessed relationships are never used.
+//  - The search scope is the viewer's connected family (the same people the
+//    tree page and suggestions can show). People who are not yet added to the
+//    viewer's own tree are marked inYourTree: false.
+//  - Every answer says whether it is "confirmed" (one stored row) or
+//    "derived" (calculated from confirmed rows only).
+//  - If nothing is found that way, ONE fallback is tried: the parents of a
+//    confirmed sibling are treated as "likely" your parents. Such answers are
+//    always labelled "likely" and are never presented as confirmed.
+
 const { readState } = require("../familyTreeStore");
 const { RELATIONSHIP_MAP } = require("./relationshipMap");
+const { editDistance } = require("./textNormalizer");
+const { ConfirmedGraph, word } = require("../relationships/confirmedGraph");
+const { visibleFor, connectedTo, userId } = require("../familyTree");
 
-const {
-    visibleFor,
-    userId
-} = require("../familyTree");
+const MAX_FRONTIER = 1000;
 
-const {
-    getUserRelationships
-} = require("../relationshipService");
-
+class FamilyProfileMissing extends Error {
+    constructor() {
+        super("Family profile not found");
+        this.code = "FAMILY_PROFILE_MISSING";
+    }
+}
 
 async function getFamilyContext(username) {
 
@@ -18,386 +34,344 @@ async function getFamilyContext(username) {
         throw new Error("Authenticated username is required");
     }
 
-    // 1. Read actual PostgreSQL family data
     const state = await readState();
-
-    // 2. Identify logged-in family member
     const viewerId = userId(username);
 
     if (!state.persons[viewerId]) {
-        throw new Error("Family profile not found");
+        throw new FamilyProfileMissing();
     }
 
-    // 3. Get authorized family members
+    const scope = connectedTo(state, viewerId);
     const visibleIds = visibleFor(state, viewerId);
 
-    // 4. Filter family members
-    const persons = Object.fromEntries(
-        Object.entries(state.persons)
-            .filter(([id]) => visibleIds.has(id))
-            .map(([id, person]) => [
-                id,
-                {
-                    id,
-                    name: person.name,
-                    gender: person.gender
-                }
-            ])
-    );
+    const persons = {};
+    for (const id of scope) {
+        const p = state.persons[id];
+        if (p) persons[id] = { id, name: p.name, gender: p.gender || null };
+    }
 
-    // 5. Filter confirmed relationships
     const relationships = state.relationships.filter(
-        relation =>
-            persons[relation.a] &&
-            persons[relation.b]
+        r => persons[r.a] && persons[r.b]
     );
 
-    // 6. Return authorized family context
     return {
         viewerId,
+        viewerName: state.persons[viewerId].name,
         persons,
-        relationships
+        relationships,
+        visibleIds,
+        graph: new ConfirmedGraph(persons, relationships),
+        likelyGraph: new ConfirmedGraph(persons, relationships, { assumeSiblingParents: true })
     };
 }
 
+async function getFamilyMembers(username, context = null) {
+    const ctx = context || await getFamilyContext(username);
 
-async function getFamilyMembers(username) {
-
-    const context = await getFamilyContext(username);
-
-    return Object.values(context.persons)
-        .filter(person => person.id !== context.viewerId);
+    return Object.values(ctx.persons)
+        .filter(p => p.id !== ctx.viewerId && ctx.visibleIds.has(p.id));
 }
 
-
-async function getFamilyCount(username) {
-
-    const members = await getFamilyMembers(username);
-
-    return members.length;
+async function getFamilyCount(username, context = null) {
+    return (await getFamilyMembers(username, context)).length;
 }
 
-function getRelatedIds(context, personId, relation) {
+function stepBasis(steps) {
+    if (steps.some(s => s.basis === "likely")) return "likely";
+    return steps.length === 1 && steps[0].basis === "confirmed"
+        ? "confirmed"
+        : "derived";
+}
 
-    const result = new Set();
-
-    const { persons, relationships } = context;
-
-    const relationMap = {
-        father:      { type: "parent", gender: "M" },
-        mother:      { type: "parent", gender: "F" },
-        parent:      { type: "parent" },
-
-        son:         { type: "child", gender: "M" },
-        daughter:    { type: "child", gender: "F" },
-        child:       { type: "child" },
-
-        brother:     { type: "sibling", gender: "M" },
-        sister:      { type: "sibling", gender: "F" },
-        sibling:     { type: "sibling" },
-
-        husband:     { type: "spouse", gender: "M" },
-        wife:        { type: "spouse", gender: "F" },
-        spouse:      { type: "spouse" }
+// For a "likely" answer: which sibling and which parent it relies on
+function likelyReason(graph, steps, ids) {
+    const i = steps.findIndex(s => s.basis === "likely");
+    if (i < 0) return null;
+    return {
+        viaType: steps[i].viaType || "sibling",
+        // viaType "sibling": via = your sibling; viaType "spouse": via = your confirmed parent
+        siblingName: graph.name(steps[i].via),
+        siblingWord: word("sibling", graph.gender(steps[i].via)),
+        viaName: graph.name(steps[i].via),
+        viaWord: steps[i].viaType === "spouse"
+            ? word("parent", graph.gender(steps[i].via))
+            : word("sibling", graph.gender(steps[i].via)),
+        parentId: ids[i + 1],
+        parentName: graph.name(ids[i + 1]),
+        parentWord: steps[i].word
     };
-
-    const spec = relationMap[relation];
-
-    if (!spec) {
-        throw new Error("Unsupported relation: " + relation);
-    }
-
-    for (const r of relationships) {
-
-        let targetId = null;
-
-        // Find parent
-        if (
-            spec.type === "parent" &&
-            r.type === "parent" &&
-            r.b === personId
-        ) {
-            targetId = r.a;
-        }
-
-        // Find child
-        if (
-            spec.type === "child" &&
-            r.type === "parent" &&
-            r.a === personId
-        ) {
-            targetId = r.b;
-        }
-
-        // Find spouse or sibling
-        if (
-            ["spouse", "sibling"].includes(spec.type) &&
-            r.type === spec.type
-        ) {
-            if (r.a === personId) targetId = r.b;
-            else if (r.b === personId) targetId = r.a;
-        }
-
-        const person = persons[targetId];
-
-        if (!person || targetId === personId) continue;
-
-        if (spec.gender && person.gender !== spec.gender) {
-            continue;
-        }
-
-        result.add(targetId);
-    }
-
-    // Also identify siblings through confirmed shared parents
-    if (spec.type === "sibling") {
-
-        const parentIds = relationships
-            .filter(r =>
-                r.type === "parent" &&
-                r.b === personId
-            )
-            .map(r => r.a);
-
-        for (const r of relationships) {
-
-            if (
-                r.type !== "parent" ||
-                !parentIds.includes(r.a) ||
-                r.b === personId
-            ) continue;
-
-            const person = persons[r.b];
-
-            if (
-                person &&
-                (!spec.gender || person.gender === spec.gender)
-            ) {
-                result.add(r.b);
-            }
-        }
-    }
-
-    return [...result];
 }
 
+/**
+ * Follow a chain such as ["mother", "father"] from the viewer.
+ * Returns every person at the end of the chain with the exact path used.
+ */
+async function findRelationByPath(username, path, context = null) {
 
-async function findRelationByPath(username, path) {
-
-    if (
-        !Array.isArray(path) ||
-        path.length === 0 ||
-        path.length > 20
-    ) {
+    if (!Array.isArray(path) || path.length === 0 || path.length > 20) {
         throw new Error("Invalid relationship path");
     }
 
-    const context = await getFamilyContext(username);
+    const ctx = context || await getFamilyContext(username);
 
-    let current = [
-        {
-            id: context.viewerId,
-            personPath: [context.viewerId]
-        }
-    ];
+    const strict = walkPath(ctx, ctx.graph, path);
+    if (strict.found || strict.tooMany) return strict;
+
+    // Fallback: parents of a confirmed sibling, labelled "likely"
+    const likely = walkPath(ctx, ctx.likelyGraph, path);
+    return likely.found ? { ...likely, likely: true } : strict;
+}
+
+function walkPath(ctx, graph, path) {
+
+    const { viewerId } = ctx;
+
+    let frontier = [{ id: viewerId, ids: [viewerId], steps: [] }];
 
     for (const relation of path) {
 
         const next = [];
 
-        for (const person of current) {
+        for (const item of frontier) {
+            for (const edge of graph.related(item.id, relation)) {
 
-            const relatedIds = getRelatedIds(
-                context,
-                person.id,
-                relation
-            );
-
-            for (const id of relatedIds) {
+                // never walk back through someone already on this chain
+                if (item.ids.includes(edge.to)) continue;
 
                 next.push({
-                    id,
-                    personPath: [...person.personPath, id]
+                    id: edge.to,
+                    ids: [...item.ids, edge.to],
+                    steps: [...item.steps, {
+                        word: word(edge.kind, graph.gender(edge.to)),
+                        basis: edge.basis,
+                        via: edge.via || null,
+                        viaType: edge.viaType || null,
+                        relIds: edge.relIds
+                    }]
                 });
             }
         }
 
-        current = next;
-
-        if (current.length === 0) {
+        if (next.length === 0) {
             return {
                 found: false,
                 failedAt: relation,
-                message: "Relationship not found in your visible family tree"
+                message: "I couldn't find this relationship among your confirmed family relationships."
             };
         }
 
-        if (current.length > 1000) {
+        if (next.length > MAX_FRONTIER) {
             return {
                 found: false,
-                message: "Too many matching paths. Please be more specific."
+                tooMany: true,
+                message: "Too many matching people. Please be more specific."
             };
         }
+
+        frontier = next;
+    }
+
+    // One entry per person (keep the first, shortest chain)
+    const unique = new Map();
+    for (const item of frontier) {
+        if (item.id !== viewerId && !unique.has(item.id)) unique.set(item.id, item);
+    }
+
+    if (!unique.size) {
+        return {
+            found: false,
+            message: "I couldn't find this relationship among your confirmed family relationships."
+        };
     }
 
     return {
         found: true,
         depth: path.length,
         path,
-        matches: current.map(person => ({
-            id: person.id,
-            name: context.persons[person.id].name,
-            persons: person.personPath.map(
-                id => context.persons[id].name
-            )
+        matches: [...unique.values()].map(item => ({
+            id: item.id,
+            name: graph.name(item.id),
+            path: item.steps.map(s => s.word),
+            persons: item.ids.map(id => graph.name(id)),
+            personIds: item.ids,
+            stepBases: item.steps.map(s => s.basis),
+            basis: stepBasis(item.steps),
+            likelyReason: likelyReason(graph, item.steps, item.ids),
+            inYourTree: ctx.visibleIds.has(item.id)
         }))
     };
 }
 
-
-async function findFamilyMember(username, relation) {
-
-    return findRelationByPath(username, [relation]);
+async function findFamilyMember(username, relation, context = null) {
+    return findRelationByPath(username, [relation], context);
 }
 
-async function findRelationship(username, personName) {
+async function findRelationByLabel(username, relation, context = null) {
+
+    if (typeof relation !== "string" || !Object.hasOwn(RELATIONSHIP_MAP, relation)) {
+        return { found: false, message: "Unsupported relationship" };
+    }
+
+    const ctx = context || await getFamilyContext(username);
+    const unique = new Map();
+    const likelyOnly = new Map();
+
+    for (const path of RELATIONSHIP_MAP[relation]) {
+
+        const result = await findRelationByPath(username, path, ctx);
+
+        if (!result.found) {
+            if (result.tooMany) return result;
+            continue;
+        }
+
+        const target = result.likely ? likelyOnly : unique;
+        for (const person of result.matches) {
+            if (!target.has(person.id)) {
+                target.set(person.id, { ...person, relation, depth: person.path.length });
+            }
+        }
+    }
+
+    // Confirmed/derived answers win; "likely" answers are used only when there are none
+    if (!unique.size && likelyOnly.size) {
+        const matches = [...likelyOnly.values()];
+        return { found: true, likely: true, relation, count: matches.length, matches };
+    }
+
+    const matches = [...unique.values()];
+
+    if (!matches.length) {
+        return {
+            found: false,
+            relation,
+            message: `I couldn't find your ${relation} among your confirmed family relationships.`
+        };
+    }
+
+    return { found: true, relation, count: matches.length, matches };
+}
+
+/**
+ * Match a spoken or typed name against the people in scope.
+ * Exact name -> first name / part of name -> small spelling mistakes.
+ */
+function matchPersons(ctx, personName) {
+
+    const query = String(personName || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const people = Object.values(ctx.persons).filter(p => p.id !== ctx.viewerId);
+    const nameOf = p => String(p.name || "").replace(/\s+/g, " ").trim().toLowerCase();
+
+    // The user asked about themselves ("who is balaji" when logged in as Balaji)
+    if (["me", "myself", nameOf(ctx.persons[ctx.viewerId] || {})].includes(query)) {
+        const sameName = people.filter(p => nameOf(p) === query);
+        if (!sameName.length) return { matches: [], matchedBy: "self", self: true };
+    }
+
+    const exact = people.filter(p => nameOf(p) === query);
+    if (exact.length) return { matches: exact, matchedBy: "exact" };
+
+    const partial = people.filter(p =>
+        nameOf(p).split(" ").some(part => part === query) ||
+        (query.length >= 3 && nameOf(p).startsWith(query + " "))
+    );
+    if (partial.length) return { matches: partial, matchedBy: "partial" };
+
+    const max = query.length <= 4 ? 1 : 2;
+    let best = Infinity;
+    let fuzzy = [];
+    for (const p of people) {
+        const candidates = [nameOf(p), ...nameOf(p).split(" ")];
+        const d = Math.min(...candidates.map(c => editDistance(query, c)));
+        if (d > max) continue;
+        if (d < best) { best = d; fuzzy = [p]; }
+        else if (d === best) fuzzy.push(p);
+    }
+    return { matches: fuzzy, matchedBy: fuzzy.length ? "spelling" : null };
+}
+
+async function findRelationship(username, personName, context = null) {
 
     if (typeof personName !== "string" || !personName.trim()) {
         throw new Error("Person name is required");
     }
 
-    const context = await getFamilyContext(username);
+    const ctx = context || await getFamilyContext(username);
+    const { matches, matchedBy, self } = matchPersons(ctx, personName);
 
-    const targetName = personName.trim().toLowerCase();
-
-    const matches = Object.values(context.persons)
-        .filter(person =>
-            person.id !== context.viewerId &&
-            person.name.trim().toLowerCase() === targetName
-        );
-
-    if (matches.length === 0) {
+    if (self) {
         return {
             found: false,
-            message: "Person not found in your visible family tree"
+            self: true,
+            message: `${ctx.viewerName} is you! Ask me about someone else, for example "Who is my grandfather?"`
         };
     }
 
+    if (!matches.length) {
+        return {
+            found: false,
+            message: `I couldn't find anyone named "${personName.trim()}" in your connected family.`
+        };
+    }
+
+    const search = ctx.graph.searchFrom(ctx.viewerId);
+
     if (matches.length > 1) {
+        const options = matches.slice(0, 6).map(p => {
+            const d = ctx.graph.describeFrom(search, ctx.viewerId, p.id);
+            return d ? `${p.name} (your ${d.label})` : p.name;
+        });
+
         return {
             found: false,
             ambiguous: true,
-            message: "Multiple people found with this name"
+            candidates: matches.map(p => ({ id: p.id, name: p.name })),
+            message: `I found more than one person matching "${personName.trim()}": ${options.join(", ")}. Which one do you mean?`
         };
     }
 
     const target = matches[0];
+    const strict = ctx.graph.describeFrom(search, ctx.viewerId, target.id);
+    const likely = ctx.likelyGraph.describe(ctx.viewerId, target.id);
 
-    const relationships = getUserRelationships(
-        context,
-        context.viewerId
-    );
+    // Use the likely route only when there is no confirmed route at all
+    const described = strict || likely;
 
-    const result = relationships.find(
-        relation => relation.id === target.id
-    );
-
-    if (!result) {
+    if (!described) {
         return {
             found: false,
-            message: "Relationship could not be calculated"
+            message: `${target.name} is not connected to you through confirmed relationships yet.`
         };
     }
 
     return {
         found: true,
+        id: target.id,
         name: target.name,
-        relation: result.label,
-        depth: result.depth,
-        path: result.path,
-        persons: result.steps.map(step => step.name),
-        steps: result.steps
+        relation: described.label,
+        basis: described.basis,
+        depth: described.depth,
+        path: described.path,
+        persons: described.personPath.map(id => ctx.graph.name(id)),
+        personIds: described.personPath,
+        stepBases: described.steps.map(s => s.basis),
+        steps: described.steps,
+        inYourTree: ctx.visibleIds.has(target.id),
+        matchedBy,
+        likelyReason: likelyReason(ctx.likelyGraph, described.steps, described.personPath),
+        // A confirmed route exists, but a shorter "likely" one says more (e.g. "father")
+        likelyRelation: strict && likely && likely.basis === "likely" && likely.label !== strict.label
+            ? { label: likely.label, reason: likelyReason(ctx.likelyGraph, likely.steps, likely.personPath) }
+            : null
     };
 }
 
-
-async function getConnectionPath(username, personName) {
-    return findRelationship(username, personName);
+async function getConnectionPath(username, personName, context = null) {
+    return findRelationship(username, personName, context);
 }
 
-async function findRelationByLabel(username, relation) {
-
-    if (
-        typeof relation !== "string" ||
-        !Object.hasOwn(RELATIONSHIP_MAP, relation)
-    ) {
-        return {
-            found: false,
-            message: "Unsupported relationship"
-        };
-    }
-
-    const paths = RELATIONSHIP_MAP[relation];
-    const viewerId = userId(username);
-
-    const uniqueMatches = new Map();
-
-    for (const path of paths) {
-
-        const result = await findRelationByPath(
-            username,
-            path
-        );
-
-        if (!result.found) {
-
-            if (result.message ===
-                "Too many matching paths. Please be more specific.") {
-                return result;
-            }
-
-            continue;
-        }
-
-        for (const person of result.matches) {
-
-            // Prevent matching the logged-in user
-            if (person.id === viewerId) {
-                continue;
-            }
-
-            // Prevent duplicate family members
-            if (!uniqueMatches.has(person.id)) {
-
-                uniqueMatches.set(person.id, {
-                    ...person,
-                    relation,
-                    path,
-                    depth: path.length
-                });
-            }
-        }
-    }
-
-    const matches = [...uniqueMatches.values()];
-
-    if (matches.length === 0) {
-
-        return {
-            found: false,
-            relation,
-            message: `No ${relation} found in your visible family tree.`
-        };
-    }
-
-    return {
-        found: true,
-        relation,
-        count: matches.length,
-        matches
-    };
-}
 module.exports = {
+    FamilyProfileMissing,
     getFamilyContext,
     getFamilyMembers,
     getFamilyCount,
@@ -405,5 +379,6 @@ module.exports = {
     findRelationByPath,
     findRelationByLabel,
     findRelationship,
-    getConnectionPath
+    getConnectionPath,
+    matchPersons
 };

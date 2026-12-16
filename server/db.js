@@ -19,11 +19,16 @@
 const { Pool } = require("pg");
 const crypto = require("crypto");
 
-const pool = new Pool(
-  process.env.DATABASE_URL
+const pool = new Pool({
+  ...(process.env.DATABASE_URL
     ? { connectionString: process.env.DATABASE_URL }
-    : { database: process.env.PGDATABASE || "chat_app" }
-);
+    : { database: process.env.PGDATABASE || "chat_app" }),
+
+  // Fail fast with a clear error instead of hanging when PostgreSQL is down
+  connectionTimeoutMillis: 10000,
+  idleTimeoutMillis: 30000,
+  max: Number(process.env.PG_POOL_MAX) || 10,
+});
 
 /* An idle-client error must not crash the server */
 pool.on("error", (err) => {
@@ -220,6 +225,49 @@ const SCHEMA = `
     PRIMARY KEY (viewer_id, person_id, suggestion_type),
     CHECK (viewer_id <> person_id)
   );
+
+  /* ---------------- columns used by familyTreeStore.js ----------------
+     These were used by the code but never created, so a fresh database
+     failed at startup. All statements are safe to run repeatedly. */
+
+  ALTER TABLE family_persons
+  ADD COLUMN IF NOT EXISTS pending_email TEXT;
+
+  ALTER TABLE family_persons
+  ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE;
+
+  ALTER TABLE relationship_requests
+  ADD COLUMN IF NOT EXISTS to_person_id TEXT;
+
+  CREATE INDEX IF NOT EXISTS family_persons_active_idx
+  ON family_persons (id) WHERE is_deleted = FALSE;
+
+  CREATE INDEX IF NOT EXISTS relationship_requests_status_idx
+  ON relationship_requests (status, expires_at);
+
+  /* ---------------- family tree metadata (single row) ---------------- */
+
+  CREATE TABLE IF NOT EXISTS family_tree_metadata (
+    id         INT PRIMARY KEY CHECK (id = 1),
+    version    BIGINT NOT NULL DEFAULT 0,
+    dismissed  JSONB NOT NULL DEFAULT '[]'::jsonb
+  );
+
+  /* If the table was created earlier by hand, make sure both columns exist */
+  ALTER TABLE family_tree_metadata
+  ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
+
+  ALTER TABLE family_tree_metadata
+  ADD COLUMN IF NOT EXISTS dismissed JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+  DO $$
+  BEGIN
+    INSERT INTO family_tree_metadata (id, version, dismissed)
+    VALUES (1, 0, '[]'::jsonb)
+    ON CONFLICT (id) DO NOTHING;
+  EXCEPTION WHEN others THEN
+    RAISE NOTICE 'family_tree_metadata row not created: %', SQLERRM;
+  END $$;
 `;
 
 
@@ -555,6 +603,31 @@ async function deleteExpiredSessions() {
 
 async function initDb() {
   await pool.query(SCHEMA);
+
+  // Self-check: warn at startup if a column the family tree needs is missing
+  const { rows } = await pool.query(
+    `SELECT table_name, column_name
+     FROM information_schema.columns
+     WHERE (table_name, column_name) IN (
+       ('family_persons', 'pending_email'),
+       ('family_persons', 'is_deleted'),
+       ('relationship_requests', 'to_person_id'),
+       ('family_tree_metadata', 'version'),
+       ('family_tree_metadata', 'dismissed')
+     )`
+  );
+
+  if (rows.length < 5) {
+    const found = new Set(rows.map((r) => `${r.table_name}.${r.column_name}`));
+    const missing = [
+      "family_persons.pending_email",
+      "family_persons.is_deleted",
+      "relationship_requests.to_person_id",
+      "family_tree_metadata.version",
+      "family_tree_metadata.dismissed",
+    ].filter((c) => !found.has(c));
+    console.warn("⚠️  Missing family tree columns:", missing.join(", "));
+  }
 
   console.log(
     "🐘 PostgreSQL connected. Chat, users, groups, sessions and family tree tables are ready."

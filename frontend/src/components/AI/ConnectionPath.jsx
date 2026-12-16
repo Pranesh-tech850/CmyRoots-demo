@@ -51,7 +51,7 @@ export default function ConnectionPath({ connections = [] }) {
 
                         <div className="cmr-ai-path-tree">
 
-                            {connection.persons.map((person, i) => (
+                            {(connection.persons || []).map((person, i) => (
 
                                 <React.Fragment key={i}>
 
@@ -108,7 +108,7 @@ export default function ConnectionPath({ connections = [] }) {
                             <h4>Relationship explanation</h4>
 
                             <ol>
-                                {connection.explanation.map((step, i) => (
+                                {(connection.explanation || []).map((step, i) => (
                                     <li key={i}>{step}</li>
                                 ))}
                             </ol>
@@ -119,10 +119,31 @@ export default function ConnectionPath({ connections = [] }) {
                             Connection depth: {connection.depth}
                         </div>
 
-                        {connection.basis === "calculated-relationship" && (
+                        {connection.basis === "confirmed" && (
+                            <div className="cmr-ai-path-note confirmed">
+                                Confirmed relationship.
+                            </div>
+                        )}
+
+                    {connection.basis === "derived" && (
                             <div className="cmr-ai-path-note">
-                                Calculated relationship. This path may
-                                include inferred family connections.
+                                Calculated from confirmed relationships only.
+                                Pending requests and guesses are never used.
+                            </div>
+                        )}
+
+                        {connection.basis === "likely" && (
+                            <div className="cmr-ai-path-note likely">
+                                Likely, not confirmed: this path uses your
+                                sibling's parent as your parent. Confirm that
+                                relationship to make it certain.
+                            </div>
+                        )}
+
+                        {connection.inYourTree === false && (
+                            <div className="cmr-ai-path-note">
+                                {connection.name} is not in your tree yet.
+                                You can add them from Suggestions.
                             </div>
                         )}
 

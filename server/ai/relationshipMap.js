@@ -17,10 +17,14 @@ const RELATIONSHIP_MAP = {
     // Grandparents
     grandfather: [["parent", "father"]],
     grandmother: [["parent", "mother"]],
+    grandparent: [["parent", "parent"]],
 
     // Grandchildren
     grandson: [["child", "son"]],
     granddaughter: [["child", "daughter"]],
+    grandchild: [["child", "child"]],
+    "great-grandson": [["child", "child", "son"]],
+    "great-granddaughter": [["child", "child", "daughter"]],
 
     // Great-grandparents
     "great-grandfather": [["parent", "parent", "father"]],
@@ -59,6 +63,9 @@ const RELATIONSHIP_MAP = {
     niece: [["sibling", "daughter"]],
 
     cousin: [["parent", "sibling", "child"]],
+
+    "co-brother": [["wife", "sister", "husband"]],
+    "co-sister": [["husband", "brother", "wife"]],
 
     grandnephew: [["sibling", "child", "son"]],
     grandniece: [["sibling", "child", "daughter"]],

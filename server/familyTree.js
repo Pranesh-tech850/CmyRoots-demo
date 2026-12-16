@@ -5,7 +5,7 @@ const { readState, commit } = require('./familyTreeStore');
 const crypto = require('crypto');
 const { sendRequestEmail } = require('./mailer');
 const db = require('./db');
-const { getUserRelationships } = require('./relationshipService');
+const { getUserRelationships, buildRelationshipGraph } = require('./relationshipService');
 
 const REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const FRONTEND_URL = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
@@ -33,13 +33,25 @@ function makeRelationship(type, a, b) {
   if (type !== 'parent' && b.localeCompare(a) < 0) [a, b] = [b, a];
   return { id: linkId(type, a, b), type, a, b };
 }
+// Adjacency index: id -> Set(neighbour ids). Rebuilt only when the relationship list changes,
+// so graph searches cost O(people + links) instead of O(people x links).
+const adjacencyCache = new WeakMap();
+function adjacency(state) {
+  const rels = state.relationships;
+  const cached = adjacencyCache.get(rels);
+  if (cached && cached.length === rels.length) return cached.map;
+  const map = new Map();
+  const add = (x, y) => { if (!map.has(x)) map.set(x, new Set()); map.get(x).add(y); };
+  for (const r of rels) { add(r.a, r.b); add(r.b, r.a); }
+  adjacencyCache.set(rels, { length: rels.length, map });
+  return map;
+}
 function connectedTo(state, startId) {
-  const seen = new Set(); const queue = [startId];
-  while (queue.length) {
-    const current = queue.shift(); if (seen.has(current)) continue; seen.add(current);
-    for (const rel of state.relationships) {
-      if (rel.a === current) queue.push(rel.b);
-      if (rel.b === current) queue.push(rel.a);
+  const adj = adjacency(state);
+  const seen = new Set([startId]); const queue = [startId];
+  for (let i = 0; i < queue.length; i++) {
+    for (const next of adj.get(queue[i]) || []) {
+      if (!seen.has(next)) { seen.add(next); queue.push(next); }
     }
   }
   return seen;
@@ -71,19 +83,14 @@ function saveView(state, viewerId, view) {
   state.views[viewerId] = view;
 }
 function visibleFor(state, viewerId) {
-  const visible = new Set([viewerId]);
-  for (const r of state.relationships) {
-    if (r.a === viewerId) visible.add(r.b);
-    if (r.b === viewerId) visible.add(r.a);
-  }
+  const adj = adjacency(state);
+  const visible = new Set([viewerId, ...(adj.get(viewerId) || [])]);
   viewOf(state, viewerId).accepted.forEach(id => { if (state.persons[id]) visible.add(id); });
   // keep only people who are still connected to you through other visible people
   const reach = new Set([viewerId]); const queue = [viewerId];
-  while (queue.length) {
-    const cur = queue.shift();
-    for (const r of state.relationships) {
-      const next = r.a === cur ? r.b : r.b === cur ? r.a : null;
-      if (next && visible.has(next) && !reach.has(next)) { reach.add(next); queue.push(next); }
+  for (let i = 0; i < queue.length; i++) {
+    for (const next of adj.get(queue[i]) || []) {
+      if (visible.has(next) && !reach.has(next)) { reach.add(next); queue.push(next); }
     }
   }
   return reach;
@@ -530,7 +537,47 @@ function publicSnapshot(state) {
   };
 }
 async function getSnapshot() { return publicSnapshot(await readState()); }
-async function broadcastTree(io) { io.emit('tree:state', await getSnapshot()); }
+
+// What ONE user may see: their connected family, plus the people on requests
+// they sent or received. Other families are never sent to the browser.
+function snapshotFor(state, viewerId, viewerEmail) {
+  const family = connectedTo(state, viewerId);
+  const email = normEmail(viewerEmail || state.persons[viewerId]?.email);
+  const requests = state.requests.filter(r =>
+    r.fromId === viewerId || r.toId === viewerId || r.subjectId === viewerId ||
+    (email && !r.toId && normEmail(r.toEmail) === email));
+  const ids = new Set(family);
+  for (const r of requests) [r.fromId, r.subjectId, r.toId].forEach(id => id && ids.add(id));
+  return {
+    version: state.version,
+    persons: [...ids].filter(id => state.persons[id]).map(id => {
+      const p = state.persons[id];
+      return { id: p.id, name: p.name, gender: p.gender || null, email: p.email || null };
+    }),
+    relationships: state.relationships.filter(r => family.has(r.a) && family.has(r.b)),
+    // Never expose invitation tokens.
+    requests: requests.map(({ token, ...r }) => ({ ...r })),
+  };
+}
+async function getSnapshotFor(username, email) {
+  return snapshotFor(await readState(), userId(username), email);
+}
+// Send every connected user their OWN scoped snapshot (one database read for all).
+async function broadcastTree(io) {
+  const state = await readState();
+  const sockets = await io.fetchSockets();
+  const byUser = new Map();
+  for (const s of sockets) {
+    const username = s.data?.username || s.username;
+    if (!username) continue;
+    const id = userId(username);
+    if (!byUser.has(id)) byUser.set(id, snapshotFor(state, id, s.data?.email || s.email));
+    s.emit('tree:state', byUser.get(id));
+  }
+}
+
+// Turns "recipient is the subject's <relation>" into a stored relationship row.
+// Used by createRequest, respondToRequest and respondByToken.
 function relationFor(subjectId, recipientId, relation) {
   const spec = RELATIONS[relation];
   if (!spec) return null;
@@ -540,102 +587,48 @@ function relationFor(subjectId, recipientId, relation) {
 }
 
 // One direct relationship per unordered pair of people.
+// Checks a NEW relationship against CONFIRMED relationships only.
+// Guessed/inferred relationships never block a confirmation.
 function validateRelationship(state, newRel) {
 
-    // STEP 1: Check existing direct relationships
-    const existing = state.relationships.filter(r =>
-        (r.a === newRel.a && r.b === newRel.b) ||
-        (r.a === newRel.b && r.b === newRel.a)
-    );
+  // STEP 1: one direct relationship per pair
+  const existing = state.relationships.filter(r =>
+    (r.a === newRel.a && r.b === newRel.b) ||
+    (r.a === newRel.b && r.b === newRel.a)
+  );
+  if (existing.some(r => r.id !== newRel.id)) {
+    return "Relationship conflict: These members already have a different direct relationship";
+  }
+  if (existing.length > 0) return "This relationship already exists";
 
-    if (existing.some(r => r.id !== newRel.id)) {
-        return "Relationship conflict: These members already have a different direct relationship";
+  // STEP 2: hard conflicts with confirmed relationships
+  const graph = buildRelationshipGraph(state);
+  const name = id => state.persons[id]?.name || "This person";
+  const conflict = (a, b) => {
+    const d = graph.describe(a, b);
+    return `Relationship conflict: ${name(b)} is already ${name(a)}'s ${d ? d.label : "relative"}. Cannot add a conflicting relationship.`;
+  };
+
+  if (newRel.type === "parent") {
+    const parent = newRel.a, child = newRel.b;
+    if (graph.ancestorsOf(parent).has(child)) return conflict(parent, child);   // would create a loop
+    if (graph.descendantsOf(parent).has(child)) return conflict(parent, child); // already a grandchild etc.
+    if (graph.siblingsOf(child).has(parent)) return conflict(child, parent);
+    const parents = graph.parentsOf(child);
+    if (parents.length >= 2) return `${name(child)} already has two confirmed parents`;
+    const g = graph.gender(parent);
+    if (g && parents.some(p => graph.gender(p) === g)) {
+      return `${name(child)} already has a confirmed ${g === "M" ? "father" : "mother"}`;
     }
+  }
 
-    if (existing.length > 0) {
-        return "This relationship already exists";
-    }
+  if (newRel.type === "spouse" || newRel.type === "sibling") {
+    const { a, b } = newRel;
+    if (graph.ancestorsOf(a).has(b) || graph.descendantsOf(a).has(b)) return conflict(a, b);
+    if (newRel.type === "spouse" && graph.siblingsOf(a).has(b)) return conflict(a, b);
+  }
 
-    // STEP 2: Check calculated relationships
-    const relationships = getUserRelationships(
-        state,
-        newRel.a
-    );
-
-    const calculated = relationships.find(
-        r => r.id === newRel.b
-    );
-
-    // No calculated relationship exists
-    if (!calculated) return null;
-
-    const label = String(calculated.label || "")
-        .trim()
-        .toLowerCase();
-
-    const personName =
-        state.persons[newRel.b]?.name || "This person";
-
-    // STEP 3: Allow compatible parent-child confirmation
-    if (newRel.type === "parent") {
-
-        const childLabels = [
-            "son",
-            "daughter",
-            "child"
-        ];
-
-        if (childLabels.includes(label)) {
-            return null;
-        }
-    }
-
-    // STEP 4: Allow valid spouse confirmation
-    if (newRel.type === "spouse") {
-
-        const spouseLabels = [
-            "husband",
-            "wife",
-            "spouse",
-            "son's father",
-            "son's mother",
-            "daughter's father",
-            "daughter's mother",
-            "child's father",
-            "child's mother"
-        ];
-
-        if (spouseLabels.includes(label)) {
-            return null;
-        }
-    }
-
-    // STEP 5: Allow compatible sibling confirmation
-    if (newRel.type === "sibling") {
-
-        const siblingLabels = [
-            "brother",
-            "sister",
-            "sibling"
-        ];
-
-        if (siblingLabels.includes(label)) {
-            return null;
-        }
-    }
-
-    // STEP 6: Block conflicting calculated relationships
-    console.log("========== RELATIONSHIP CONFLICT ==========");
-
-    console.log("Person A:", newRel.a);
-    console.log("Person B:", newRel.b);
-    console.log("Existing relationship:", label);
-    console.log("Requested type:", newRel.type);
-    console.log("Request blocked");
-
-    console.log("===========================================");
-
-    return `Relationship conflict: ${personName} is already related as ${label}. Cannot add a conflicting relationship.`;
+  return null;
 }
 function hasPendingPair(state, a, b) {
   return state.requests.some(r => isLive(r) &&
@@ -696,7 +689,8 @@ async function addRelative({ requesterId, ownerId, relation, name }) {
   const result = await commit(s => {
     if (!s.persons[requesterId] || !s.persons[ownerId]) return 'Person no longer exists';
     if (!connectedTo(s, requesterId).has(ownerId)) return 'You can only add relatives to your connected family';
-    if (findByName(s, clean)) return 'A person with this name already exists';
+    const family = connectedTo(s, requesterId);
+    if (Object.values(s.persons).some(p => family.has(p.id) && normName(p.name) === normName(clean))) return 'A person with this name already exists in your family';
     const id = makePersonId(); person = { id, name: clean, gender: spec.gender || null };
     s.persons[id] = person;
     const rel = spec.kind === 'parent' ? makeRelationship('parent', id, ownerId) : spec.kind === 'child' ? makeRelationship('parent', ownerId, id) : makeRelationship(spec.kind, ownerId, id);
@@ -831,6 +825,28 @@ async function deliverInvitation(request, senderEmail) {
   return sendRequestEmail({ to: request.toEmail, toName: request.toName, fromName: sender?.name || 'A CmyRoots member', fromEmail: senderEmail || sender?.email || '', subjectName: subject?.name || null, relation: request.relation, link, isRegistered: Boolean(await accountFor(request.toEmail)) });
 }
 
+// Create a relationship request, email the invitation and refresh everyone's tree.
+// Used by the tree page (socket) AND the AI assistant, so both follow exactly the same rules.
+async function sendRelationshipRequest({ io, fromId, senderEmail, subjectId, toId, toEmail, toName, relation }) {
+  const result = await createRequest({ fromId, subjectId: subjectId || fromId, toId, toEmail, toName, relation });
+  if (!result.ok) return result;
+  try {
+    await deliverInvitation(result.request, senderEmail);
+    if (io) await broadcastTree(io);
+    // If the recipient is currently connected, notify their dashboard too.
+    if (io && result.request.toId) {
+      const recipient = (await readState()).persons[result.request.toId];
+      if (recipient) io.to(`user:${recipient.name}`).emit('tree:request', { ...result.request, token: undefined });
+    }
+    return { ok: true, request: result.request };
+  } catch (err) {
+    console.error('Invitation email failed:', err);
+    await commit(s => { const r = s.requests.find(x => x.id === result.request.id); if (r && r.status === 'pending') r.status = 'email_failed'; return null; });
+    if (io) await broadcastTree(io);
+    return { ok: false, error: 'Request could not be emailed. Check SMTP settings and try again.' };
+  }
+}
+
 function registerTreeHandlers(io, socket) {
   const fromId = userId(socket.username);
   const on = (event, handler) => socket.on(event, async (...args) => {
@@ -841,30 +857,19 @@ function registerTreeHandlers(io, socket) {
       if (typeof ack === 'function') ack({ ok: false, error: 'Family tree operation failed' });
     }
   });
-  on('tree:get', async ack => { if (typeof ack === 'function') ack(await getSnapshot()); });
+    on('tree:get', async ack => { if (typeof ack === 'function') ack(await getSnapshotFor(socket.username, socket.email)); });
   on('tree:addRelative', async (payload = {}, ack) => {
     const result = await addRelative({ requesterId: fromId, ownerId: payload.personId, relation: payload.relation, name: payload.name });
     if (result.ok) await broadcastTree(io);
     if (typeof ack === 'function') ack(result.ok ? { ok: true, person: result.person } : result);
   });
   on('tree:sendRequest', async (payload = {}, ack) => {
-    const result = await createRequest({ fromId, subjectId: payload.subjectId || fromId, toId: payload.toId, toEmail: payload.toEmail, toName: payload.toName, relation: payload.relation });
-    if (!result.ok) { if (typeof ack === 'function') ack(result); return; }
-    try {
-      await deliverInvitation(result.request, socket.email);
-      await broadcastTree(io);
-      if (typeof ack === 'function') ack({ ok: true, request: { id: result.request.id, status: 'pending' } });
-      // If recipient is currently connected, notify their dashboard too.
-      if (result.request.toId) {
-        const recipient = (await readState()).persons[result.request.toId];
-        if (recipient) io.to(`user:${recipient.name}`).emit('tree:request', { ...result.request, token: undefined });
-      }
-    } catch (err) {
-      console.error('Invitation email failed:', err);
-      await commit(s => { const r = s.requests.find(x => x.id === result.request.id); if (r && r.status === 'pending') r.status = 'email_failed'; return null; });
-      if (typeof ack === 'function') ack({ ok: false, error: 'Request could not be emailed. Check SMTP settings and try again.' });
-      await broadcastTree(io);
-    }
+    const result = await sendRelationshipRequest({
+      io, fromId, senderEmail: socket.email,
+      subjectId: payload.subjectId, toId: payload.toId, toEmail: payload.toEmail,
+      toName: payload.toName, relation: payload.relation,
+    });
+    if (typeof ack === 'function') ack(result.ok ? { ok: true, request: { id: result.request.id, status: 'pending' } } : result);
   });
   on('tree:respondRequest', async (payload = {}, ack) => {
     const result = await respondToRequest({ requestId: payload.requestId, recipientId: fromId, accept: Boolean(payload.accept) });
@@ -1116,8 +1121,12 @@ module.exports = {
     registerTreeRoutes, 
     syncMembers, 
     getSnapshot, 
+    getSnapshotFor,
+    broadcastTree,
     removeMembers, 
     getConnectedNames,
     visibleFor,
-    userId 
+    connectedTo,
+    userId,
+    sendRelationshipRequest
 };

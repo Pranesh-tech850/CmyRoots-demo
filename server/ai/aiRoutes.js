@@ -5,8 +5,7 @@ const { rateLimit } = require("express-rate-limit");
 
 const { requireAuth } = require("../auth");
 
-const { chat } = require("./aiController");
-
+const { chat, confirmAction } = require("./aiController");
 const router = express.Router();
 
 
@@ -66,4 +65,12 @@ router.post(
     chat
 );
 
+// Send a relationship request the user has confirmed on a card
+router.post(
+    "/action",
+    validateOrigin,
+    requireAuth,
+    aiRateLimiter,
+    confirmAction
+);
 module.exports = router;
