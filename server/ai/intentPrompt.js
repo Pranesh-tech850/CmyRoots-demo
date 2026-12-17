@@ -23,7 +23,7 @@ SUGGESTIONS              who is in the user's suggested connections list
 SUGGESTION_DETAIL        how one suggestion is connected, by position:
                          {"intent":"SUGGESTION_DETAIL","index":0} is the first,
                          1 the second, -1 the last
-                         
+
 APP_HELP                 how to use the cMyRoots app (create a tree, add or
                          remove relatives, invitations, requests, profile,
                          messages, suggestions, voice, settings)
@@ -44,7 +44,9 @@ great-grandfather, great-grandmother, great-grandson, great-granddaughter,
 father-in-law, mother-in-law, son-in-law, daughter-in-law,
 brother-in-law, sister-in-law, co-brother, co-sister,
 uncle, aunt, nephew, niece, cousin,
-grandnephew, grandniece, great-grandnephew, great-grandniece.
+grandnephew, grandniece, great-grandnephew, great-grandniece,
+and the same with more "great-" (up to 5), e.g. great-great-granddaughter,
+great-great-grandfather, great-great-great-grandson.
 
 Examples:
 

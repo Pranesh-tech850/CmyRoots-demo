@@ -125,6 +125,18 @@ function detectIntent(message) {
     return { intent: "FAMILY_MEMBERS" };
   }
 
+  // 4b. Two questions in one: "who is nila, how is she related to me?",
+  //     "who is nila how she is related to me" -> ask about that one person
+  const combined = text.match(
+    /^(?:who is|who's|whos|tell me about) (.+?) (?:and |also |then )?(?:how|what) (?:(?:is|was|are) (?:he|she|they|him|her|this person|that person)|(?:he|she|they|this person|that person) (?:is|was|are))\b/
+  );
+  if (combined) {
+    const name = combined[1].replace(/^my\s+/, "").trim();
+    const asRelation = correctToken(name);
+    if (asRelation && !/\s/.test(name)) return relationIntent(asRelation.relation, asRelation.corrected);
+    return { intent: "FIND_RELATIONSHIP", personName: name };
+  }
+
   // 5. Connection path
   const connection =
     text.match(/^(?:show|explain|find|give)?\s*(?:me )?(?:my )?(?:connection|relation|relationship) path (?:with|to|for) (.+)$/) ||

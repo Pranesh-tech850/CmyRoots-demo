@@ -79,4 +79,35 @@ const RELATIONSHIP_MAP = {
     ]
 };
 
+// "great-" versions, any number up to 5:
+// great-grandparent, great-great-grandfather, great-great-great-granddaughter, great-great-grandniece ...
+// Each extra "great" adds one more generation (one more "parent" or "child" step).
+const GREAT_BASES = {
+    grandfather: ["parent", "father"],
+    grandmother: ["parent", "mother"],
+    grandparent: ["parent", "parent"],
+    grandson: ["child", "son"],
+    granddaughter: ["child", "daughter"],
+    grandchild: ["child", "child"],
+    grandnephew: ["sibling", "child", "son"],
+    grandniece: ["sibling", "child", "daughter"]
+};
+const MAX_GREATS = 5;
+
+for (let greats = 1; greats <= MAX_GREATS; greats++) {
+    for (const [base, steps] of Object.entries(GREAT_BASES)) {
+        const name = "great-".repeat(greats) + base;
+        if (RELATIONSHIP_MAP[name]) continue;
+
+        const up = steps[0] === "parent";
+        const extra = Array(greats).fill(up ? "parent" : "child");
+        // nephew/niece lines start with "sibling": add the extra generations after it
+        const path = steps[0] === "sibling"
+            ? [steps[0], ...extra, ...steps.slice(1)]
+            : [...extra, ...steps];
+
+        RELATIONSHIP_MAP[name] = [path];
+    }
+}
+
 module.exports = { RELATIONSHIP_MAP };

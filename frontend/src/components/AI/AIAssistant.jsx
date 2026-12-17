@@ -24,8 +24,7 @@ import { findWake } from "./wakePhrase";
 import "./AIAssistant.css";
 
 const LANGUAGES = [
-    { value: "en-IN", label: "English" },
-    { value: "ta-IN", label: "தமிழ்" }
+    { value: "en-IN", label: "English" }
 ];
 
 function readSetting(key, fallback) {
@@ -347,19 +346,6 @@ export default function AIAssistant() {
                             <span>Your family assistant</span>
                         </div>
 
-                        <select
-                            className="cmr-ai-lang"
-                            value={lang}
-                            onChange={event => setLang(event.target.value)}
-                            aria-label="Voice language"
-                            title="Voice language"
-                        >
-                            {LANGUAGES.map(option => (
-                                <option key={option.value} value={option.value}>
-                                    {option.label}
-                                </option>
-                            ))}
-                        </select>
 
                         {wake.supported && (
                             <button

@@ -69,7 +69,9 @@ function editDistance(a, b) {
  * Returns { relation, corrected } or null.
  */
 function correctToken(raw, { allowFuzzy = true } = {}) {
-  let w = String(raw || "").trim().replace(/'s$/, "").replace(/s'$/, "s").replace(/'$/, "");
+  let w = String(raw || "").trim().    // "great great grand daughter" / "great-great grand-daughter" -> "great-great-granddaughter"
+replace(/\b((?:great[\s-]+)+)grand[\s-]*(father|mother|son|daughter|parent|child|children|nephew|niece)(s?)\b/g,
+      (_, greats, who, plural) => "great-".repeat(greats.match(/great/g).length) + "grand" + (who === "children" ? "child" : who) + plural);
   if (!w) return null;
 
   const resolve = (x) => {
