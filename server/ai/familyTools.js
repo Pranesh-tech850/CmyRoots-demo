@@ -15,11 +15,10 @@
 
 const { readState } = require("../familyTreeStore");
 const { RELATIONSHIP_MAP } = require("./relationshipMap");
-const { visibleFor, connectedTo, userId, suggestionsFor } = require("../familyTree");
-const { getUserRelationships } = require("../relationshipService");
 const { editDistance } = require("./textNormalizer");
 const { ConfirmedGraph, word } = require("../relationships/confirmedGraph");
-
+const { visibleFor, connectedTo, userId, suggestionsFor } = require("../familyTree");
+const { getUserRelationships } = require("../relationshipService");
 
 const MAX_FRONTIER = 1000;
 
@@ -56,7 +55,7 @@ async function getFamilyContext(username) {
         r => persons[r.a] && persons[r.b]
     );
 
-       return {
+    return {
         state,
         viewerId,
         viewerName: state.persons[viewerId].name,
@@ -256,6 +255,28 @@ async function findRelationByLabel(username, relation, context = null) {
 }
 
 /**
+ * A rough "sound" of a name, so a name the voice engine wrote as an English word
+ * still matches: "womb", "warm", "whom", "home" and "Ohm" all become "om".
+ */
+function soundKey(text) {
+    let w = String(text || "").toLowerCase().replace(/[^a-z]/g, "");
+    if (!w) return "";
+    w = w
+        .replace(/^wh/, "h").replace(/^kn/, "n").replace(/^wr/, "r")
+        .replace(/ph/g, "f").replace(/gh/g, "").replace(/mb$/, "m").replace(/ck/g, "k")
+        .replace(/c(?=[eiy])/g, "s").replace(/[cq]/g, "k").replace(/z/g, "s")
+        .replace(/([^aeiou])e$/, "$1")                 // silent final e: "home" -> "hom"
+        .replace(/([aeiou])h/g, "$1")                  // "ohm" -> "om"
+        .replace(/^h(?=[aeiou])/, "")                  // "hom" -> "om"
+        .replace(/^w(?=[aeiou])/, "")                  // "womb" -> "om", "warm" -> "arm"
+        .replace(/([aeiou])r(?=[^aeiou]|$)/g, "$1")    // "arm" -> "am" (r not pronounced)
+        .replace(/[aou]+/g, "o")
+        .replace(/[eiy]+/g, "i")
+        .replace(/(.)\1+/g, "$1");
+    return w;
+}
+
+/**
  * Match a spoken or typed name against the people in scope.
  * Exact name -> first name / part of name -> small spelling mistakes.
  */
@@ -279,6 +300,16 @@ function matchPersons(ctx, personName) {
         (query.length >= 3 && nameOf(p).startsWith(query + " "))
     );
     if (partial.length) return { matches: partial, matchedBy: "partial" };
+
+    // Sounds the same ("womb" / "warm" / "whom" -> Ohm): names the voice engine
+    // wrote as ordinary English words
+    const querySound = soundKey(query);
+    if (querySound.length >= 2) {
+        const sameSound = people.filter(p =>
+            [nameOf(p), ...nameOf(p).split(" ")].some(part => soundKey(part) === querySound)
+        );
+        if (sameSound.length) return { matches: sameSound, matchedBy: "spelling" };
+    }
 
     const max = query.length <= 4 ? 1 : 2;
     let best = Infinity;
@@ -368,6 +399,7 @@ async function findRelationship(username, personName, context = null) {
             : null
     };
 }
+
 /**
  * The people shown under "Suggestions" on the dashboard (same list, same order),
  * each with the path that connects them to the user.
@@ -412,13 +444,77 @@ async function getSuggestions(username, context = null) {
     });
 }
 
+// One name -> one person (the user themself is allowed here)
+function pickPerson(ctx, name) {
+    const { matches, matchedBy, self } = matchPersons(ctx, name);
+    if (self) return { person: ctx.persons[ctx.viewerId], matchedBy: "exact" };
+    if (!matches.length) return { error: `I couldn't find anyone named "${String(name).trim()}" in your family.` };
+    if (matches.length > 1) {
+        return { error: `More than one person matches "${String(name).trim()}": ${matches.slice(0, 5).map(p => p.name).join(", ")}. Please say the full name.` };
+    }
+    return { person: matches[0], matchedBy };
+}
+
+/**
+ * How personName is related to otherName (neither has to be the user):
+ * "how is Nila related to Ajithkumar" -> Nila is Ajithkumar's granddaughter,
+ * path Ajithkumar -> balajiii -> Nila.
+ */
+async function findRelationBetween(username, personName, otherName, context = null) {
+
+    const ctx = context || await getFamilyContext(username);
+
+    const a = pickPerson(ctx, personName);
+    if (a.error) return { found: false, message: a.error };
+    const b = pickPerson(ctx, otherName);
+    if (b.error) return { found: false, message: b.error };
+
+    if (a.person.id === b.person.id) {
+        return { found: false, message: `${a.person.name} and ${b.person.name} are the same person.` };
+    }
+
+    // Walk FROM the other person TO the person asked about
+    const search = ctx.graph.searchFrom(b.person.id);
+    const described =
+        ctx.graph.describeFrom(search, b.person.id, a.person.id) ||
+        ctx.likelyGraph.describe(b.person.id, a.person.id);
+
+    if (!described) {
+        return {
+            found: false,
+            message: `${a.person.name} and ${b.person.name} are not connected through confirmed relationships yet.`
+        };
+    }
+
+    return {
+        found: true,
+        id: a.person.id,
+        name: a.person.name,
+        otherId: b.person.id,
+        otherName: b.person.name,
+        otherGender: b.person.gender || null,
+        otherIsViewer: b.person.id === ctx.viewerId,
+        relation: described.label,
+        basis: described.basis,
+        depth: described.depth,
+        path: described.path,
+        persons: described.personPath.map(id => ctx.graph.name(id)),
+        personIds: described.personPath,
+        stepBases: described.steps.map(st => st.basis),
+        steps: described.steps,
+        inYourTree: ctx.visibleIds.has(a.person.id),
+        matchedBy: [a.matchedBy, b.matchedBy].includes("spelling") ? "spelling" : "exact"
+    };
+}
+
 async function getConnectionPath(username, personName, context = null) {
     return findRelationship(username, personName, context);
 }
 
 module.exports = {
-    FamilyProfileMissing,
+    findRelationBetween,
     getSuggestions,
+    FamilyProfileMissing,
     getFamilyContext,
     getFamilyMembers,
     getFamilyCount,

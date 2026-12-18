@@ -24,7 +24,8 @@ const {
     getConnectionPath,
     getFamilyCount,
     getFamilyMembers,
-    getSuggestions
+    getSuggestions,
+    findRelationBetween
 } = require("./familyTools");
 
 const UNKNOWN_ANSWER =
@@ -150,6 +151,32 @@ function formatRelationship(data, intent) {
     }
     const is = data.basis === "likely" ? "is likely" : "is";
     return `${spelling}${data.name} ${is} your ${data.relation}${route}.${basis}${tree}`;
+}
+
+// ---------- Two other people ("how is Nila related to Ajithkumar?") ----------
+
+// "Nila is Ajithkumar's granddaughter (his son's daughter).
+//  Path: Ajithkumar → balajiii → Nila."
+function formatBetween(data) {
+    if (!data.found) return data.message;
+
+    const owner = data.otherIsViewer ? "your" : `${data.otherName}'s`;
+    const pronoun = data.otherIsViewer ? "your"
+        : data.otherGender === "M" ? "his"
+        : data.otherGender === "F" ? "her"
+        : "their";
+    const chain = data.path.join("'s ");
+    const route = data.path.length > 1 && chain !== data.relation ? ` (${pronoun} ${chain})` : "";
+    const is = data.basis === "likely" ? "is likely" : "is";
+    const basis = data.basis === "confirmed"
+        ? " This is a confirmed relationship."
+        : data.basis === "likely"
+            ? " This uses a link that isn't confirmed yet."
+            : " This is calculated from confirmed relationships.";
+    const spelling = data.matchedBy === "spelling" ? `(I think you meant ${data.name} and ${data.otherName}.) ` : "";
+
+    return `${spelling}${data.name} ${is} ${owner} ${data.relation}${route}. ` +
+        `Path: ${data.persons.join(" → ")}.${basis}`;
 }
 
 // ---------- Suggestions ("who are all in my suggestions?") ----------
@@ -371,6 +398,11 @@ async function processMessage(
             answer = formatRelationship(data, intent.intent);
             break;
 
+        case "RELATION_BETWEEN":
+            data = await findRelationBetween(username, intent.personName, intent.otherName, context);
+            answer = formatBetween(data);
+            break;
+            
         case "FAMILY_COUNT": {
             const count = await getFamilyCount(username, context);
             answer = `You have ${count} ${count === 1 ? "relative" : "relatives"} in your family tree.`;

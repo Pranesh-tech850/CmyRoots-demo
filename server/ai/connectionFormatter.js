@@ -3,7 +3,9 @@
 // Each card says whether it is "confirmed" (one stored relationship) or
 // "derived" (calculated from confirmed relationships only).
 
-function createConnection(name, relation, path, persons, { basis = "derived", stepBases = [], inYourTree = true } = {}) {
+function createConnection(name, relation, path, persons, { basis = "derived", stepBases = [], inYourTree = true, from = null } = {}) {
+    // `from`: the name of the person the path starts at when it isn't the user
+    // ("how is Nila related to Ajithkumar" starts at Ajithkumar)
 
     if (
         !Array.isArray(path) ||
@@ -23,7 +25,7 @@ function createConnection(name, relation, path, persons, { basis = "derived", st
         const currentPerson = persons[i];
         const nextPerson = persons[i + 1];
         const relationship = path[i];
-               const viaParent = stepBases[i] === "derived"
+        const viaParent = stepBases[i] === "derived"
             ? " (they share a confirmed parent)"
             : stepBases[i] === "likely"
                 ? " (likely, through your sibling, not confirmed yet)"
@@ -31,7 +33,7 @@ function createConnection(name, relation, path, persons, { basis = "derived", st
 
         explanation.push(
             i === 0
-                ? `${nextPerson} is your ${relationship}${viaParent}.`
+                ? `${nextPerson} is ${from ? `${from}'s` : "your"} ${relationship}${viaParent}.`
                 : `${nextPerson} is ${currentPerson}'s ${relationship}${viaParent}.`
         );
     }
@@ -44,7 +46,9 @@ function createConnection(name, relation, path, persons, { basis = "derived", st
         depth: path.length,
         explanation,
         basis,
-        inYourTree
+        inYourTree,
+        startLabel: from ? "" : "You",
+        title: from ? `${name} is ${from}'s ${relation}` : relation
     };
 }
 
@@ -57,6 +61,7 @@ function formatConnections(intent, data) {
     const connections = [];
 
     switch (intent) {
+
         case "SUGGESTIONS":
         case "FIND_RELATION":
         case "FIND_RELATION_BY_PATH":
@@ -97,7 +102,27 @@ function formatConnections(intent, data) {
             break;
         }
 
-        case "SUGGESTION_DETAIL": 
+        case "RELATION_BETWEEN": {
+
+            const connection = createConnection(
+                data.name,
+                data.relation,
+                data.path,
+                data.persons,
+                {
+                    basis: data.basis,
+                    stepBases: data.stepBases,
+                    inYourTree: true,
+                    from: data.otherIsViewer ? null : data.otherName
+                }
+            );
+
+            if (connection) connections.push(connection);
+
+            break;
+        }
+
+        case "SUGGESTION_DETAIL":
         case "FIND_RELATIONSHIP":
         case "CONNECTION_PATH": {
 

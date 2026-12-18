@@ -8,14 +8,14 @@
 
 import { useEffect, useRef, useState } from "react";
 
-// Speech engines hear "cMyRoots" in many ways ("see my routes", "c my roots",
-// "semi roots", "CMY roots"...). wakePhrase.js understands all of them.
-import { findWake } from "./wakePhrase";
-
 const SpeechRecognition =
     typeof window !== "undefined"
         ? window.SpeechRecognition || window.webkitSpeechRecognition
         : undefined;
+
+// Speech engines hear "cMyRoots" in many ways ("see my routes", "c my roots",
+// "semi roots", "CMY roots"...). wakePhrase.js understands all of them.
+import { findWake } from "./wakePhrase";
 
 export default function useWakeWord({ enabled, paused, lang = "en-IN", onWake }) {
 
@@ -54,12 +54,23 @@ export default function useWakeWord({ enabled, paused, lang = "en-IN", onWake })
                 setError("");
             };
 
+            // Remember the last few finished phrases, so "hey" ... "see my roots"
+            // said with a small pause (two separate results) still counts.
+            let recent = "";
+
             recognition.onresult = (event) => {
+                failures = 0; // the speech service is working again
+
                 for (let i = event.resultIndex; i < event.results.length; i++) {
                     const result = event.results[i];
 
                     for (let j = 0; j < result.length; j++) {
-                        const command = findWake(result[j].transcript);
+                        const heard = result[j].transcript;
+                        if (import.meta.env.DEV && j === 0) console.debug("[wake] heard:", heard, result.isFinal ? "(final)" : "");
+
+                        // Check this phrase alone, and joined to the phrase just before it
+                        let command = findWake(heard);
+                        if (command === null && recent) command = findWake(`${recent} ${heard}`);
                         if (command === null) continue;
 
                         // Wait for the final result if the user is still speaking a command
@@ -72,6 +83,11 @@ export default function useWakeWord({ enabled, paused, lang = "en-IN", onWake })
                         onWakeRef.current?.(command.slice(0, 500));
                         setRound(r => r + 1);
                         return;
+                    }
+
+                    if (result.isFinal) {
+                        // keep only the last few words
+                        recent = `${recent} ${result[0].transcript}`.trim().split(/\s+/).slice(-6).join(" ");
                     }
                 }
             };
@@ -90,7 +106,9 @@ export default function useWakeWord({ enabled, paused, lang = "en-IN", onWake })
             recognition.onend = () => {
                 setActive(false);
                 if (stopped) return;
-                const delay = Math.min(30000, 300 * 2 ** Math.min(failures, 7));
+                // Restart almost at once so the next "Hey cMyRoots" isn't cut off;
+                // wait longer only while the speech service keeps failing (e.g. no internet)
+                const delay = failures ? Math.min(10000, 500 * 2 ** Math.min(failures, 5)) : 100;
                 restartTimer = setTimeout(start, delay);
             };
 

@@ -77,6 +77,25 @@ function suggestionIntent(text) {
   return { intent: "SUGGESTIONS" };
 }
 
+// "how is nila related to ajithkumar", "what is nila to ravi", "relation between nila and ravi"
+// -> two people, neither of them "me". Returns { personName, otherName } or null.
+const SELF_WORDS = /^(me|myself|i|my self)$/;
+function betweenNames(text) {
+  const m =
+    text.match(/^how (?:is|are|was) (.+?) (?:related|connected) (?:to|with) (.+)$/) ||
+    text.match(/^how (.+?) (?:is|are|was) (?:related|connected) (?:to|with) (.+)$/) ||
+    text.match(/^what is (.+?)(?:'s)? relation(?:ship)? (?:to|with) (.+)$/) ||
+    text.match(/^(?:what is |what's )?(?:the )?relation(?:ship)? between (.+?) and (.+)$/) ||
+    text.match(/^(?:who|what) is (.+?) to (.+)$/);
+  if (!m) return null;
+  const personName = m[1].replace(/^my\s+/, "").trim();
+  const otherName = m[2].replace(/\s+(?:in (?:my|the|our) (?:family|tree)|please|pls)$/, "").trim();
+  if (!personName || !otherName || SELF_WORDS.test(otherName) || /^my\b/.test(m[2])) return null;
+  if (SELF_WORDS.test(personName)) return null;          // "how am i related to x" is handled elsewhere
+  if (personName.split(" ").length > 4 || otherName.split(" ").length > 4) return null;
+  return { personName, otherName };
+}
+
 function relationIntent(relation, corrected) {
   const paths = RELATIONSHIP_MAP[relation];
   const extra = corrected ? { interpretedAs: relation } : {};
@@ -137,6 +156,11 @@ function detectIntent(message) {
     return { intent: "FIND_RELATIONSHIP", personName: name };
   }
 
+    // 4c. Two other people: "how is nila related to ajithkumar"
+  const between = betweenNames(text);
+  if (between) return { intent: "RELATION_BETWEEN", ...between };
+
+  
   // 5. Connection path
   const connection =
     text.match(/^(?:show|explain|find|give)?\s*(?:me )?(?:my )?(?:connection|relation|relationship) path (?:with|to|for) (.+)$/) ||

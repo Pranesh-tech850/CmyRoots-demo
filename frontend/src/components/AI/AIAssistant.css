@@ -1,5 +1,5 @@
 .cmr-ai-container {
-    --ai-primary: #284b3b;
+    --ai-primary: black;
     --ai-primary-dark: #1b3529;
     --ai-light: #edf4ef;
     --ai-text: #24332b;
@@ -22,7 +22,7 @@
     height: 62px;
     border: none;
     border-radius: 50%;
-    background: linear-gradient(135deg, #426b53, #284b3b);
+    background: black;
     color: #ffffff;
     display: flex;
     align-items: center;
@@ -65,7 +65,7 @@
     align-items: center;
     gap: 12px;
     padding: 18px;
-    background: linear-gradient(135deg, #426b53, #284b3b);
+    background: linear-gradient(135deg, black, #284b3b);
     color: #ffffff;
     flex-shrink: 0;
 }
@@ -73,7 +73,7 @@
 .cmr-ai-avatar {
     width: 45px;
     height: 45px;
-    background: rgba(255, 255, 255, 0.15);
+    background: black;
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 14px;
     display: flex;

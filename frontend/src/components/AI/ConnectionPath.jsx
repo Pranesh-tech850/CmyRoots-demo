@@ -43,8 +43,8 @@ export default function ConnectionPath({ connections = [] }) {
 
                     <div className="cmr-ai-path-content">
 
-                        <div className="cmr-ai-relation-title">
-                            {connection.relation}
+                    <div className="cmr-ai-relation-title">
+                            {connection.title || connection.relation}
                         </div>
 
                         {/* Connection path visualization */}
@@ -83,8 +83,8 @@ export default function ConnectionPath({ connections = [] }) {
 
                                         <strong>{person}</strong>
 
-                                        {i === 0 && (
-                                            <small>You</small>
+                                       {i === 0 && (connection.startLabel ?? "You") && (
+                                            <small>{connection.startLabel ?? "You"}</small>
                                         )}
 
                                         {i === connection.persons.length - 1 && (

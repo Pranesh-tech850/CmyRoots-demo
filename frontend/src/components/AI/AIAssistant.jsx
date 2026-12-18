@@ -412,7 +412,7 @@ export default function AIAssistant() {
                                                 color: message.source === "gemini" ? "#4338ca" : "#047857"
                                             }}
                                         >
-                                            source: {message.source}
+                                           
                                         </small>
                                     )}
 

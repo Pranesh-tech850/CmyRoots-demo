@@ -134,6 +134,16 @@ function validateIntent(data) {
                 intent: "APP_HELP",
                 question: typeof data.question === "string" ? data.question.slice(0, 500) : ""
             };
+                    case "RELATION_BETWEEN": {
+            const personName = shortText(data.personName, 80);
+            const otherName = shortText(data.otherName, 80);
+            return personName && otherName
+                ? { intent: "RELATION_BETWEEN", personName, otherName }
+                : { intent: "UNKNOWN" };
+        }
+
+
+        
                     case "SUGGESTION_DETAIL": {
             const index = Number(data.index);
             return Number.isInteger(index) && index >= -1 && index < 100
