@@ -22,7 +22,7 @@ const crypto = require("crypto");
 const pool = new Pool({
   ...(process.env.DATABASE_URL
     ? { connectionString: process.env.DATABASE_URL }
-    : { database: process.env.PGDATABASE || "chat_app" }),
+    : { database: process.env.PGDATABASE || "chat_app_new" }),
 
   // Fail fast with a clear error instead of hanging when PostgreSQL is down
   connectionTimeoutMillis: 10000,
