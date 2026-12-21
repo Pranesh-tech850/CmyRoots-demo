@@ -4,7 +4,24 @@ import {
   requestPasswordReset,
   resetPassword,
 } from "./authapi";
-
+const AUTH_DIALOG_THEME = {
+  width: 420,
+  background: "#ffffff",
+  color: "#222222",
+  buttonsStyling: false,
+  customClass: {
+    popup: "auth-dialog",
+    title: "auth-dialog-title",
+    htmlContainer: "auth-dialog-content",
+    input: "auth-dialog-input",
+    actions: "auth-dialog-actions",
+    confirmButton: "auth-dialog-confirm",
+    cancelButton: "auth-dialog-cancel",
+    denyButton: "auth-dialog-resend",
+    validationMessage: "auth-dialog-error",
+    loader: "auth-dialog-loader",
+  },
+};
 /* SweetAlert popups for the emailed codes: signup verification and forgot password. */
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -50,15 +67,16 @@ function codeDialog({ resendIn, resend, onSubmit, ...options }) {
   };
 
   return Swal.fire({
-    showCancelButton: true,
-    showDenyButton: true,
-    reverseButtons: true,
-    confirmButtonColor: "#111",
-    denyButtonColor: "#6b7280",
-    denyButtonText: "Resend code",
-    allowOutsideClick: false,
-    showLoaderOnConfirm: true,
-    ...options,
+    ...AUTH_DIALOG_THEME,
+
+  showCancelButton: true,
+  showDenyButton: true,
+  reverseButtons: true,
+  denyButtonText: "Resend code",
+  allowOutsideClick: false,
+  showLoaderOnConfirm: true,
+
+  ...options,
 
     didOpen: (popup) => {
       const code = field("otp-code");
@@ -138,28 +156,40 @@ export async function verifyEmailDialog(pending, { resend, remember }) {
 /* Email -> code + new password. Resolves the email when the password was changed. */
 export async function forgotPasswordDialog(startEmail = "") {
   const first = await Swal.fire({
-    title: "Forgot your password?",
-    text: "Enter the email of your account and we will send you a code.",
-    input: "email",
-    inputValue: EMAIL_RE.test(startEmail) ? startEmail : "",
-    inputPlaceholder: "you@example.com",
-    inputAttributes: { autocomplete: "email", "aria-label": "Email" },
-    validationMessage: "Enter a valid email address",
-    showCancelButton: true,
-    reverseButtons: true,
-    confirmButtonText: "Send code",
-    confirmButtonColor: "#111",
-    showLoaderOnConfirm: true,
-    allowOutsideClick: () => !Swal.isLoading(),
-    preConfirm: async (value) => {
-      try {
-        return await requestPasswordReset(value.trim());
-      } catch (err) {
-        Swal.showValidationMessage(esc(err.message));
-        return false;
-      }
-    },
-  });
+  ...AUTH_DIALOG_THEME,
+
+  title: "Forgot your password?",
+  text: "Enter your registered email address to receive a verification code.",
+
+  input: "email",
+  inputValue: EMAIL_RE.test(startEmail) ? startEmail : "",
+  inputPlaceholder: "you@example.com",
+
+  inputAttributes: {
+    autocomplete: "email",
+    "aria-label": "Email",
+  },
+
+  validationMessage: "Enter a valid email address",
+
+  showCancelButton: true,
+  reverseButtons: true,
+
+  confirmButtonText: "Send code",
+  cancelButtonText: "Back to login",
+
+  showLoaderOnConfirm: true,
+  allowOutsideClick: () => !Swal.isLoading(),
+
+  preConfirm: async (value) => {
+    try {
+      return await requestPasswordReset(value.trim());
+    } catch (err) {
+      Swal.showValidationMessage(esc(err.message));
+      return false;
+    }
+  },
+});
 
   if (!first.isConfirmed) return null;
 
