@@ -35,6 +35,20 @@ const transporter = configured
     })
   : null;
 
+
+  if (transporter) {
+  transporter.verify()
+    .then(() => {
+      console.log("SMTP connection successful");
+    })
+    .catch((err) => {
+      console.error("SMTP verification failed:", {
+        message: err.message,
+        code: err.code,
+        command: err.command,
+      });
+    });
+}
 if (!configured) {
   console.log(
     "✉️  SMTP not configured -> emails will be printed in this console (dev mode)"
