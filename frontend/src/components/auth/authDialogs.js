@@ -3,7 +3,7 @@ import {
   verifySignup,
   requestPasswordReset,
   resetPassword,
-} from "/authapi";
+} from "./authapi";
 
 /* SweetAlert popups for the emailed codes: signup verification and forgot password. */
 

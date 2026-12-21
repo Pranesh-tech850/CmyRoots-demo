@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 
 import "../../styles/Auth.css";
-import { login, signup } from "/authapi";
+import { login, signup } from "./authapi";
 import { verifyEmailDialog, forgotPasswordDialog } from "./authDialogs";
 import { Swal, toast } from "../alerts";
 import { SOCKET_URL } from "../constant";
