@@ -15,6 +15,7 @@ const {
   syncMembers,
   removeMembers,
   getConnectedNames,
+  getChatContacts,
   broadcastTree,
   connectedTo,
   userId,
@@ -142,6 +143,12 @@ registerAuthRoutes(app, {
 
     if (!synced.ok) throw new Error(synced.error);
      await broadcastTree(io);
+  },
+
+
+  // Runs after a password was reset: every session is gone, so close the open sockets too.
+  onPasswordReset: (username) => {
+    io.in(`user:${username}`).disconnectSockets(true);
   },
 
 
@@ -338,18 +345,36 @@ io.on("connection", (socket) => {
      CHAT HISTORY
   ------------------------------------------------------- */
 
-  getHistory(username)
-    .then((history) => {
-      socket.emit("history", history);
-    })
-    .catch((err) => {
+  // Only people accepted in the family tree appear in the chat.
+  const sendChat = async () => {
+    try {
+      const contacts = await getChatContacts(username);
+      socket.data.chatContacts = contacts;
+      socket.emit("chat:contacts", contacts);
+      socket.emit("history", await getHistory(username, contacts));
+    } catch (err) {
       console.error(
         "🐘 could not load chat history:",
         err.message
       );
 
       socket.emit("history", []);
-    });
+    }
+  };
+
+  sendChat();
+
+  // Asked for by the browser when a new person was added to the chat.
+  socket.on("history:get", sendChat);
+
+  // Fresh check, straight from the family tree in the database.
+  const canChatWith = async (names) => {
+    const contacts = new Set(
+      (await getChatContacts(username)).map((n) => n.toLowerCase())
+    );
+
+    return names.every((n) => contacts.has(n.toLowerCase()));
+  };
 
 
   /* -------------------------------------------------------
@@ -428,6 +453,16 @@ io.on("connection", (socket) => {
           });
         }
 
+        // A two-person group is a private chat, so the same rule applies.
+        const others = members.filter((n) => n !== username);
+
+        if (others.length === 1 && !(await canChatWith(others))) {
+          return reply({
+            ok: false,
+            error: `You can only chat with ${others[0]} while you are connected in the family tree`,
+          });
+        }
+
         recipients = members;
 
       } else {
@@ -439,6 +474,13 @@ io.on("connection", (socket) => {
           return reply({
             ok: false,
             error: "That member does not exist",
+          });
+        }
+
+        if (!(await canChatWith([target]))) {
+          return reply({
+            ok: false,
+            error: `You can only chat with ${target} while you are connected in the family tree`,
           });
         }
 
@@ -530,10 +572,22 @@ io.on("connection", (socket) => {
         });
       }
 
+      const wanted = members
+        .slice(0, 200)
+        .map(String)
+        .filter((n) => n.toLowerCase() !== username.toLowerCase());
+
+      if (!(await canChatWith(wanted))) {
+        return reply({
+          ok: false,
+          error: "You can only add people who are connected to you in the family tree",
+        });
+      }
+
       const result = await createGroup({
         name,
         creator: username,
-        members: members.slice(0, 200).map(String),
+        members: wanted,
       });
 
       if (result.error) {
@@ -690,6 +744,7 @@ io.on("connection", (socket) => {
     const { to, isTyping } = payload || {};
 
     if (typeof to !== "string" || !to.trim() || to.length > 60) return;
+    if (!(socket.data.chatContacts || []).includes(to)) return;
 
     io.to(`user:${to}`).emit("typing", {
       from: username,

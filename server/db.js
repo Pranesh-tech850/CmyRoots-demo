@@ -1,4 +1,3 @@
-
 /* =========================================================
    server/db.js
 
@@ -166,6 +165,19 @@ const SCHEMA = `
 
   CREATE INDEX IF NOT EXISTS user_sessions_expiry_idx
   ON user_sessions (expires_at);
+
+  /* ---------------- emailed one-time codes (signup + password reset) ----------------
+     A signup waits here until the code is entered, so an unverified person never
+     becomes a user and never reserves a name or email. */
+  CREATE TABLE IF NOT EXISTS auth_codes (
+    id_hash     TEXT PRIMARY KEY,
+    purpose     TEXT NOT NULL CHECK (purpose IN ('signup', 'reset')),
+    email       TEXT NOT NULL,
+    payload     JSONB NOT NULL,
+    code_hash   TEXT NOT NULL,
+    attempts    INT NOT NULL DEFAULT 0,
+    expires_at  TIMESTAMPTZ NOT NULL
+  );
 
   /* ---------------- family tree persons ---------------- */
   CREATE TABLE IF NOT EXISTS family_persons (
@@ -426,6 +438,31 @@ async function findAccount(identifier) {
 }
 
 
+const NAME_TAKEN =
+  "That name is already taken. Add a last name or number. (If it is your old account, sign up with the email it was created with.)";
+const EMAIL_TAKEN =
+  "An account with that email already exists. Try logging in.";
+
+/* Would this signup be refused? Checked before a code is emailed.
+   createAccount() checks again when the code is entered. */
+async function signupConflict({ username, email }) {
+  const { rows } = await pool.query(
+    `SELECT lower(username) = lower($1) AS same_name,
+            lower(email) = lower($2) AS same_email,
+            password_hash IS NOT NULL AS has_password
+     FROM users
+     WHERE lower(username) = lower($1)
+        OR lower(email) = lower($2)`,
+    [username, email]
+  );
+
+  // An old member without a password may claim their own account.
+  if (rows.some((r) => r.same_name && r.same_email && !r.has_password)) return null;
+  if (rows.some((r) => r.same_name)) return NAME_TAKEN;
+  return rows.length ? EMAIL_TAKEN : null;
+}
+
+
 /* Create a new account.
    Existing members without a password can claim their account. */
 
@@ -492,9 +529,7 @@ async function createAccount({
       );
 
       return {
-        error: byName
-          ? "That name is already taken. Add a last name or number. (If it is your old account, sign up with the email it was created with.)"
-          : "An account with that email already exists. Try logging in.",
+        error: byName ? NAME_TAKEN : EMAIL_TAKEN,
       };
     }
 
@@ -594,6 +629,99 @@ async function deleteExpiredSessions() {
   );
 
   return result.rowCount;
+}
+
+
+/* =========================================================
+   ONE-TIME CODES (signup + password reset)
+
+   id = random value held by the browser that asked for the code.
+   Only hashes of the id and of the code are stored.
+========================================================= */
+
+const MAX_CODE_ATTEMPTS = 5;
+
+async function saveCode({ id, purpose, email, payload, codeHash, expiresAt }) {
+  await pool.query(`DELETE FROM auth_codes WHERE expires_at <= now()`);
+
+  await pool.query(
+    `INSERT INTO auth_codes
+     (id_hash, purpose, email, payload, code_hash, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [hashSessionToken(id), purpose, email, JSON.stringify(payload), codeHash, expiresAt]
+  );
+}
+
+/* Counts the attempt BEFORE the code is checked, so parallel guesses
+   cannot get past the limit. Null = unknown, expired or used up. */
+async function takeCodeAttempt(id, purpose) {
+  const { rows } = await pool.query(
+    `UPDATE auth_codes
+     SET attempts = attempts + 1
+     WHERE id_hash = $1
+       AND purpose = $2
+       AND expires_at > now()
+       AND attempts < $3
+     RETURNING email, payload, code_hash`,
+    [hashSessionToken(id), purpose, MAX_CODE_ATTEMPTS]
+  );
+
+  return rows[0] || null;
+}
+
+/* A code works once: true only for the first caller. */
+async function consumeCode(id) {
+  const r = await pool.query(
+    `DELETE FROM auth_codes WHERE id_hash = $1`,
+    [hashSessionToken(id)]
+  );
+
+  return r.rowCount > 0;
+}
+
+/* Save the new password, use up the code and log out every device. */
+async function resetPassword({ id, userId, passwordHash }) {
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const used = await client.query(
+      `DELETE FROM auth_codes WHERE id_hash = $1 AND purpose = 'reset'`,
+      [hashSessionToken(id)]
+    );
+
+    const { rows } = used.rowCount
+      ? await client.query(
+          `UPDATE users SET password_hash = $1
+           WHERE id = $2
+           RETURNING username`,
+          [passwordHash, userId]
+        )
+      : { rows: [] };
+
+    if (!rows.length) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
+    await client.query(`DELETE FROM user_sessions WHERE user_id = $1`, [userId]);
+    await client.query(
+      `DELETE FROM auth_codes
+       WHERE purpose = 'reset' AND payload->>'userId' = $1`,
+      [String(userId)]
+    );
+
+    await client.query("COMMIT");
+    return rows[0];
+
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+
+  } finally {
+    client.release();
+  }
 }
 
 
@@ -713,13 +841,15 @@ async function removeDemoAccounts() {
    PRIVATE CHAT HISTORY
 ========================================================= */
 
-async function getHistory(username, limit = 500) {
+/* contacts = names this person may chat with. Private messages with anyone else
+   stay in the database but are not sent, so they return if the two reconnect. */
+async function getHistory(username, contacts = [], limit = 500) {
   const { rows } = await pool.query(
     `SELECT * FROM (
        SELECT *
        FROM messages
-       WHERE sender = $1
-          OR receiver = $1
+       WHERE (sender = $1 AND lower(receiver) = ANY($3::text[]))
+          OR (receiver = $1 AND lower(sender) = ANY($3::text[]))
           OR group_id IN (
             SELECT group_id
             FROM group_members
@@ -729,7 +859,7 @@ async function getHistory(username, limit = 500) {
        LIMIT $2
      ) latest
      ORDER BY created_at ASC, id ASC`,
-    [username, limit]
+    [username, limit, contacts.map((n) => n.toLowerCase())]
   );
 
   return rows.map(toMessage);
@@ -1013,7 +1143,14 @@ module.exports = {
   // Accounts
   findAccount,
   createAccount,
+  signupConflict,
   updateEmail,
+
+  // One-time codes
+  saveCode,
+  takeCodeAttempt,
+  consumeCode,
+  resetPassword,
 
   // Sessions
   createSession,

@@ -427,6 +427,54 @@
   color: #e11d48;
 }
 
+/* ---------- remember me + forgot password ---------- */
+
+.auth-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.auth-forgot {
+  flex-shrink: 0;
+  margin: 4px 0 18px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #222222;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* ---------- emailed code popups (SweetAlert) ---------- */
+
+.swal2-popup .otp-code {
+  width: 210px;
+  max-width: 100%;
+  padding-left: 22px;
+  font-size: 26px;
+  letter-spacing: 10px;
+  text-align: center;
+}
+
+.swal2-popup .otp-pw {
+  width: 100%;
+  margin: 14px 0 0;
+}
+
+.swal2-popup .otp-note {
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #6b7280;
+}
+
 /* ---------- submit + switch link ---------- */
 
 .auth-submit {

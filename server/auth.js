@@ -1,7 +1,7 @@
-
 const crypto = require("crypto");
 const express = require("express");
 const db = require("./db");
+const { sendOtpEmail, isDevMail } = require("./mailer");
 
 /* =========================================================
    SESSION CONFIGURATION
@@ -177,6 +177,29 @@ const cleanName = (value) =>
     .trim();
 
 
+function validatePassword(password) {
+  if (
+    typeof password !== "string" ||
+    password.length < 8
+  ) {
+    return "Password must be at least 8 characters";
+  }
+
+  if (password.length > 100) {
+    return "Password is too long";
+  }
+
+  if (
+    !/[A-Za-z]/.test(password) ||
+    !/\d/.test(password)
+  ) {
+    return "Password must contain at least one letter and one number";
+  }
+
+  return null;
+}
+
+
 function validateSignup({
   username,
   email,
@@ -202,25 +225,7 @@ function validateSignup({
     return "Invalid gender";
   }
 
-  if (
-    typeof password !== "string" ||
-    password.length < 8
-  ) {
-    return "Password must be at least 8 characters";
-  }
-
-  if (password.length > 100) {
-    return "Password is too long";
-  }
-
-  if (
-    !/[A-Za-z]/.test(password) ||
-    !/\d/.test(password)
-  ) {
-    return "Password must contain at least one letter and one number";
-  }
-
-  return null;
+  return validatePassword(password);
 }
 
 
@@ -264,6 +269,65 @@ setInterval(() => {
     }
   }
 }, 5 * 60 * 1000).unref();
+
+
+/* =========================================================
+   ONE-TIME CODES (OTP)
+========================================================= */
+
+const CODE_MINUTES = 10;
+const RESEND_SECONDS = 30;
+
+// Same text for wrong, expired, used-up and unknown codes, so it never
+// reveals whether an account exists.
+const BAD_CODE =
+  "That code is wrong or has expired. Use the code from the newest email, or ask for a new one.";
+
+const createCode = () =>
+  String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+
+// Stops one inbox from being flooded. Returns an error text or null.
+function emailLimit(purpose, email) {
+  if (limited(`wait:${purpose}:${email}`, 1, RESEND_SECONDS * 1000)) {
+    return `Please wait ${RESEND_SECONDS} seconds before asking for another code`;
+  }
+
+  if (limited(`mails:${purpose}:${email}`, 8, 60 * 60 * 1000)) {
+    return "Too many codes were sent to this email. Try again in an hour.";
+  }
+
+  return null;
+}
+
+async function issueCode({ id, purpose, email, name, payload }) {
+  const code = createCode();
+
+  await db.saveCode({
+    id,
+    purpose,
+    email,
+    payload,
+    codeHash: await hashPassword(code),
+    expiresAt: new Date(Date.now() + CODE_MINUTES * 60 * 1000),
+  });
+
+  await sendOtpEmail({ to: email, name, code, purpose, minutes: CODE_MINUTES });
+}
+
+// Returns the stored row when the code is right, otherwise null.
+async function checkCode({ id, purpose, code }) {
+  const row =
+    typeof id === "string" && id.length === 64
+      ? await db.takeCodeAttempt(id, purpose)
+      : null;
+
+  const ok = await verifyPassword(
+    String(code ?? "").trim().slice(0, 20),
+    row?.code_hash || DUMMY_HASH
+  );
+
+  return row && ok ? row : null;
+}
 
 
 /* =========================================================
@@ -377,7 +441,7 @@ async function requireAuth(req, res, next) {
 
 function registerAuthRoutes(
   app,
-  { onNewMember, onLogout } = {}
+  { onNewMember, onLogout, onPasswordReset } = {}
 ) {
   const json = express.json({
     limit: "10kb",
@@ -385,7 +449,8 @@ function registerAuthRoutes(
 
 
   /* -------------------------------------------------------
-     SIGNUP
+     SIGNUP, STEP 1: check the details and email a code.
+     No account exists until the code is entered.
   ------------------------------------------------------- */
 
   app.post(
@@ -393,7 +458,7 @@ function registerAuthRoutes(
     json,
     async (req, res) => {
       try {
-        if (limited(req.ip, 20)) {
+        if (limited(`signup:${req.ip}`, 20)) {
           return res.status(429).json({
             error: "Too many attempts. Try again in a few minutes.",
           });
@@ -415,43 +480,49 @@ function registerAuthRoutes(
           .trim()
           .toLowerCase();
 
-        const gender = body.gender || null;
+        const conflict = await db.signupConflict({ username, email });
 
-        // Hash password before saving.
-        const passwordHash = await hashPassword(
-          body.password
-        );
+        if (conflict) {
+          return res.status(409).json({ error: conflict });
+        }
 
-        // Create PostgreSQL account.
-        const created = await db.createAccount({
-          username,
-          email,
-          gender,
-          passwordHash,
-        });
+        const tooMany = emailLimit("signup", email);
 
-        if (created.error) {
-          return res.status(409).json({
-            error: created.error,
+        if (tooMany) {
+          return res.status(429).json({ error: tooMany });
+        }
+
+        // This id goes only to the browser that signed up. Somebody else signing up
+        // with the same email gets a different id, so they cannot swap the password.
+        const verificationId = createSessionToken();
+
+        try {
+          await issueCode({
+            id: verificationId,
+            purpose: "signup",
+            email,
+            name: username,
+            payload: {
+              username,
+              gender: body.gender || null,
+              passwordHash: await hashPassword(body.password),
+            },
+          });
+        } catch (err) {
+          console.error("Signup code not sent:", err.message);
+          attempts.delete(`wait:signup:${email}`);
+
+          return res.status(502).json({
+            error: "We could not send the verification email. Please try again.",
           });
         }
 
-        // Synchronize newly registered member if configured.
-        if (onNewMember) {
-          await onNewMember(created.user);
-        }
-
-        const remember = body.remember !== false;
-
-        // Create database session and browser cookie.
-        await createLoginSession(
-          created.user,
-          res,
-          remember
-        );
-
-        return res.status(201).json({
-          user: publicUser(created.user),
+        return res.status(202).json({
+          pending: true,
+          verificationId,
+          email,
+          resendIn: RESEND_SECONDS,
+          devMail: isDevMail,
         });
 
       } catch (err) {
@@ -462,6 +533,200 @@ function registerAuthRoutes(
 
         return res.status(500).json({
           error: "Could not create the account",
+        });
+      }
+    }
+  );
+
+
+  /* -------------------------------------------------------
+     SIGNUP, STEP 2: enter the code -> account + login
+  ------------------------------------------------------- */
+
+  app.post(
+    "/api/auth/signup/verify",
+    json,
+    async (req, res) => {
+      try {
+        if (limited(`verify:${req.ip}`, 30)) {
+          return res.status(429).json({
+            error: "Too many attempts. Try again in a few minutes.",
+          });
+        }
+
+        const { verificationId, code } = req.body || {};
+
+        const row = await checkCode({
+          id: verificationId,
+          purpose: "signup",
+          code,
+        });
+
+        if (!row || !(await db.consumeCode(verificationId))) {
+          return res.status(400).json({ error: BAD_CODE });
+        }
+
+        // Create PostgreSQL account.
+        const created = await db.createAccount({
+          username: row.payload.username,
+          email: row.email,
+          gender: row.payload.gender,
+          passwordHash: row.payload.passwordHash,
+        });
+
+        // The name or email was taken while the code was on its way.
+        if (created.error) {
+          return res.status(409).json({
+            code: "RESTART",
+            error: created.error,
+          });
+        }
+
+        // Synchronize newly registered member if configured.
+        if (onNewMember) {
+          await onNewMember(created.user);
+        }
+
+        // Create database session and browser cookie.
+        await createLoginSession(
+          created.user,
+          res,
+          req.body.remember !== false
+        );
+
+        return res.status(201).json({
+          user: publicUser(created.user),
+        });
+
+      } catch (err) {
+        console.error(
+          "Signup verification failed:",
+          err.message
+        );
+
+        return res.status(500).json({
+          error: "Could not create the account",
+        });
+      }
+    }
+  );
+
+
+  /* -------------------------------------------------------
+     FORGOT PASSWORD, STEP 1: email a code.
+     The answer is the same whether or not the account exists.
+  ------------------------------------------------------- */
+
+  app.post(
+    "/api/auth/forgot-password",
+    json,
+    async (req, res) => {
+      if (limited(`forgot:${req.ip}`, 10)) {
+        return res.status(429).json({
+          error: "Too many attempts. Try again in a few minutes.",
+        });
+      }
+
+      const email = String(req.body?.email || "")
+        .trim()
+        .toLowerCase();
+
+      if (!EMAIL_RE.test(email) || email.length > 120) {
+        return res.status(400).json({
+          error: "Please enter a valid email address",
+        });
+      }
+
+      const tooMany = emailLimit("reset", email);
+
+      if (tooMany) {
+        return res.status(429).json({ error: tooMany });
+      }
+
+      const resetId = createSessionToken();
+
+      // Answer first: the response time must not reveal if the account exists.
+      res.json({
+        resetId,
+        email,
+        resendIn: RESEND_SECONDS,
+        devMail: isDevMail,
+      });
+
+      try {
+        const user = await db.findAccount(email);
+
+        if (user?.password_hash) {
+          await issueCode({
+            id: resetId,
+            purpose: "reset",
+            email,
+            name: user.username,
+            payload: { userId: String(user.id) },
+          });
+        }
+      } catch (err) {
+        console.error("Password reset code not sent:", err.message);
+      }
+    }
+  );
+
+
+  /* -------------------------------------------------------
+     FORGOT PASSWORD, STEP 2: code + new password
+  ------------------------------------------------------- */
+
+  app.post(
+    "/api/auth/reset-password",
+    json,
+    async (req, res) => {
+      try {
+        if (limited(`verify:${req.ip}`, 30)) {
+          return res.status(429).json({
+            error: "Too many attempts. Try again in a few minutes.",
+          });
+        }
+
+        const { resetId, code, password } = req.body || {};
+
+        const problem = validatePassword(password);
+
+        if (problem) {
+          return res.status(400).json({ error: problem });
+        }
+
+        const row = await checkCode({
+          id: resetId,
+          purpose: "reset",
+          code,
+        });
+
+        const user =
+          row &&
+          (await db.resetPassword({
+            id: resetId,
+            userId: row.payload.userId,
+            passwordHash: await hashPassword(password),
+          }));
+
+        if (!user) {
+          return res.status(400).json({ error: BAD_CODE });
+        }
+
+        if (onPasswordReset) {
+          onPasswordReset(user.username);
+        }
+
+        return res.json({ ok: true });
+
+      } catch (err) {
+        console.error(
+          "Password reset failed:",
+          err.message
+        );
+
+        return res.status(500).json({
+          error: "Could not reset the password",
         });
       }
     }

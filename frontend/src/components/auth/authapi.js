@@ -29,7 +29,7 @@ async function request(path, { method = "GET", body } = {}) {
   }
 }
 
-async function submit(path, body) {
+async function post(path, body) {
   let result;
 
   try {
@@ -44,10 +44,19 @@ async function submit(path, body) {
   const { res, data } = result;
 
   if (!res.ok) {
-    throw new Error(
+    const error = new Error(
       data.error || "Something went wrong. Please try again."
     );
+    error.code = data.code;
+    throw error;
   }
+
+  return data;
+}
+
+/* for answers that log the person in */
+async function submit(path, body) {
+  const data = await post(path, body);
 
   if (!data.user) {
     throw new Error("Unexpected answer from the server.");
@@ -63,20 +72,27 @@ export const login = (identifier, password, remember = true) =>
     remember,
   });
 
-export const signup = ({
-  username,
-  email,
-  gender,
-  password,
-  remember = true,
-}) =>
-  submit("/api/auth/signup", {
+/* Step 1: emails a code. The account is created by verifySignup(). */
+export const signup = async ({ username, email, gender, password }) => {
+  const data = await post("/api/auth/signup", {
     username,
     email,
     gender: gender || null,
     password,
-    remember,
   });
+
+  return { ...data, resendAt: Date.now() + data.resendIn * 1000 };
+};
+
+/* Step 2: the emailed code creates the account and logs in. */
+export const verifySignup = (verificationId, code, remember = true) =>
+  submit("/api/auth/signup/verify", { verificationId, code, remember });
+
+export const requestPasswordReset = (email) =>
+  post("/api/auth/forgot-password", { email });
+
+export const resetPassword = (resetId, code, password) =>
+  post("/api/auth/reset-password", { resetId, code, password });
 
 export async function checkSession() {
   try {

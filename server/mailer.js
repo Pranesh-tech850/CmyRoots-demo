@@ -31,6 +31,7 @@ const transporter = configured
       port,
       secure: port === 465, // 465 = SSL, 587 = STARTTLS
       auth: { user: SMTP_USER, pass: SMTP_PASS },
+      connectionTimeout: 10000, // fail with an error instead of hanging
     })
   : null;
 
@@ -127,4 +128,42 @@ function sendRequestEmail({
   return sendMail({ to, subject, text, html });
 }
 
-module.exports = { sendRequestEmail };
+/* True when emails are only printed in the server console (no SMTP on a dev machine) */
+const isDevMail = !configured && process.env.NODE_ENV !== "production";
+
+/* The 6-digit code for signup or for a forgotten password.
+   purpose = "signup" | "reset" */
+async function sendOtpEmail({ to, name, code, purpose, minutes }) {
+  if (!configured && !isDevMail) {
+    throw new Error("SMTP is not configured, so the code could not be emailed");
+  }
+
+  const isReset = purpose === "reset";
+  const title = isReset ? "Reset your password" : "Verify your email";
+  const line = isReset
+    ? "Use this code to choose a new CmyRoots password:"
+    : "Use this code to finish creating your CmyRoots account:";
+  const ignore = isReset
+    ? "If you did not ask for this, ignore this email. Your password has not changed."
+    : "If you did not sign up, ignore this email. No account will be created.";
+
+  return sendMail({
+    to,
+    subject: `${code} is your CmyRoots code`,
+    text:
+      `Hi ${name || ""},\n\n${line}\n\n    ${code}\n\n` +
+      `The code expires in ${minutes} minutes. Never share it with anyone.\n${ignore}\n`,
+    html: `
+  <div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;border:1px solid #e5e7eb;border-radius:12px">
+    <h2 style="margin-top:0">${title}</h2>
+    <p>Hi ${esc(name || "")},</p>
+    <p>${line}</p>
+    <p style="margin:24px 0;font-size:32px;font-weight:bold;letter-spacing:8px">${esc(code)}</p>
+    <p style="color:#6b7280;font-size:13px">
+      The code expires in ${minutes} minutes. Never share it with anyone. ${ignore}
+    </p>
+  </div>`,
+  });
+}
+
+module.exports = { sendRequestEmail, sendOtpEmail, isDevMail };

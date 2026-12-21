@@ -1,0 +1,38 @@
+// Run with: npm test   (no database needed)
+const test = require("node:test");
+const assert = require("node:assert");
+const { chatContactsOf } = require("../familyTree");
+
+// Son -- Father -- Grandpa, plus a placeholder relative without an account
+const make = (views = {}, relationships = null) => ({
+  persons: Object.fromEntries(
+    ["user:son", "user:father", "user:grandpa", "user:stranger", "person:aunt"].map((id) => [id, { id, name: id.split(":")[1] }])
+  ),
+  relationships: (relationships || [["parent", "user:father", "user:son"], ["parent", "user:grandpa", "user:father"], ["sibling", "person:aunt", "user:father"]])
+    .map(([type, a, b]) => ({ id: `${type}:${a}:${b}`, type, a, b })),
+  requests: [],
+  views,
+});
+const chat = (s, name) => chatContactsOf(s, `user:${name}`).sort();
+
+test("only accepted people with an account are in the chat", () => {
+  assert.deepStrictEqual(chat(make(), "son"), ["father"]);
+  assert.deepStrictEqual(chat(make(), "father"), ["grandpa", "son"]);
+  assert.deepStrictEqual(chat(make(), "stranger"), []);
+});
+
+test("an extended relative appears only after BOTH accepted", () => {
+  const one = make({ "user:son": { accepted: ["user:grandpa"] } });
+  assert.deepStrictEqual(chat(one, "son"), ["father"]);
+  assert.deepStrictEqual(chat(one, "grandpa"), ["father"]);
+
+  const both = make({ "user:son": { accepted: ["user:grandpa"] }, "user:grandpa": { accepted: ["user:son"] } });
+  assert.deepStrictEqual(chat(both, "son"), ["father", "grandpa"]);
+  assert.deepStrictEqual(chat(both, "grandpa"), ["father", "son"]);
+});
+
+test("a removed relation ends the chat on both sides", () => {
+  const s = make({}, [["parent", "user:grandpa", "user:father"]]);
+  assert.deepStrictEqual(chat(s, "son"), []);
+  assert.deepStrictEqual(chat(s, "father"), ["grandpa"]);
+});

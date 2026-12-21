@@ -45,10 +45,10 @@ const Dashboard = ({ session, onLogout, requestToken, onInviteDone }) => {
   const currentUserAvatar =
     members.find((m) => m.name === currentUser)?.avatar || "👤";
 
-  const contacts = useMemo(
-    () => members.map((m) => m.name).filter((name) => name !== currentUser),
-    [members, currentUser]
-  );
+  /* People I can chat with. The server sends this list: only people accepted in the
+     family tree, and it shrinks as soon as either side removes the other. */
+  const [contacts, setContacts] = useState([]);
+  const contactsRef = useRef(null); // null until the first list arrives
 
   /* ---------- state ---------- */
   const [activePage, setActivePage] = useState(() => requestToken ? "tree" : "dashboard");
@@ -208,6 +208,8 @@ useEffect(() => {
 
   socket.on("disconnect", (reason) => {
     console.log("🔌 socket disconnected:", reason);
+    // The server ended this session (logout elsewhere or a password reset)
+    if (reason === "io server disconnect") onLogout();
   });
 
   socket.on("tree:state", (state) => setTreeSnapshot(state));
@@ -217,6 +219,32 @@ useEffect(() => {
   });
 
   socket.on("history", (history) => setChatMessages(history));
+
+  socket.on("chat:contacts", (list) => {
+    const before = contactsRef.current;
+    contactsRef.current = list;
+    setContacts(list);
+
+    if (!before) return;
+
+    const removed = before.filter((n) => !list.includes(n));
+    if (removed.length) {
+      setChatMessages((prev) =>
+        prev.filter((m) => m.groupId || !(removed.includes(m.from) || removed.includes(m.to)))
+      );
+      setUnread((u) =>
+        Object.fromEntries(Object.entries(u).filter(([key]) => !removed.includes(key)))
+      );
+      // A half-written message must not end up in the next person's chat
+      if (removed.includes(activeContactRef.current)) {
+        setChatText("");
+        clearPendingImage();
+      }
+    }
+
+    // Someone new (or back again): load their messages too
+    if (list.some((n) => !before.includes(n))) socket.emit("history:get");
+  });
 
   socket.on("message:new", (msg) => {
     setChatMessages((prev) => [...prev, msg]);
@@ -749,7 +777,7 @@ useEffect(() => {
     .filter(
       (m) =>
 
-        m.name !== currentUser &&
+        contacts.includes(m.name) &&
         m.name.toLowerCase().includes(groupSearch.trim().toLowerCase())
     )
     .slice(0, 60);

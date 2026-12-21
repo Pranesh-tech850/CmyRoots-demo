@@ -95,6 +95,19 @@ function visibleFor(state, viewerId) {
   }
   return reach;
 }
+// ---- Who may chat -----------------------------------------------------------------
+// Two people can chat only while EACH has the other in their own tree: a confirmed direct
+// relation, or an extended relative both of them accepted. Removing the person on either
+// side ends the chat for both. Placeholder people without an account are never included.
+function chatContactsOf(state, viewerId) {
+  if (!state.persons[viewerId]) return [];
+  return [...visibleFor(state, viewerId)]
+    .filter(id => id !== viewerId && isUserId(id) && state.persons[id] && visibleFor(state, id).has(viewerId))
+    .map(id => state.persons[id].name);
+}
+async function getChatContacts(username) {
+  return chatContactsOf(await readState(), userId(username));
+}
 // personId -> the visible person they are linked through
 function candidatesFor(state, viewerId) {
   const visible = visibleFor(state, viewerId);
@@ -571,8 +584,14 @@ async function broadcastTree(io) {
     const username = s.data?.username || s.username;
     if (!username) continue;
     const id = userId(username);
-    if (!byUser.has(id)) byUser.set(id, snapshotFor(state, id, s.data?.email || s.email));
-    s.emit('tree:state', byUser.get(id));
+    if (!byUser.has(id)) byUser.set(id, {
+      snapshot: snapshotFor(state, id, s.data?.email || s.email),
+      contacts: chatContactsOf(state, id),
+    });
+    const { snapshot, contacts } = byUser.get(id);
+    if (s.data) s.data.chatContacts = contacts;
+    s.emit('tree:state', snapshot);
+    s.emit('chat:contacts', contacts);
   }
 }
 
@@ -1128,6 +1147,8 @@ module.exports = {
     suggestionsFor,
     visibleFor,
     connectedTo,
+    chatContactsOf,
+    getChatContacts,
     userId,
     sendRelationshipRequest
 };

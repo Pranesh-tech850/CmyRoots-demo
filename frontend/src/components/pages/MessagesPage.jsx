@@ -67,7 +67,7 @@ const MessagesPage = ({
       >
         <input
           type="text"
-          placeholder={`Search ${contacts.length} members...`}
+          placeholder={`Search ${contacts.length} people...`}
           value={contactSearch}
           onChange={(e) => setContactSearch(e.target.value)}
           style={{
@@ -144,7 +144,9 @@ const MessagesPage = ({
         </div>
         {visibleContacts.length === 0 && (
           <p style={{ fontSize: 13, opacity: 0.6, padding: "8px 4px" }}>
-            No member found
+            {contacts.length
+              ? "No one matches your search"
+              : "No one here yet. People appear after you both accept each other in the family tree."}
           </p>
         )}
         {visibleContacts.map((name) => (
@@ -164,6 +166,13 @@ const MessagesPage = ({
         ))}
       </aside>
 
+      {!activeContact ? (
+        <div className="chat-window">
+          <p style={{ margin: "auto", padding: 24, maxWidth: 340, textAlign: "center", opacity: 0.6 }}>
+            Connect with a relative in your family tree to start chatting.
+          </p>
+        </div>
+      ) : (
       <div className="chat-window">
         <div className="chat-header">
           <h3>{activeGroup ? activeGroup.name : activeContact}</h3>
@@ -381,6 +390,7 @@ const MessagesPage = ({
           </button>
         </form>
       </div>
+      )}
     </section>
   </main>
 );

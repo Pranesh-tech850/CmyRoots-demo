@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import {
   Network,
   Mail,
@@ -15,8 +15,9 @@ import {
 } from "lucide-react";
 
 import "../../styles/Auth.css";
-import { login, signup } from "./authapi";
-import { Swal } from "../alerts";
+import { login, signup } from "/authapi";
+import { verifyEmailDialog, forgotPasswordDialog } from "./authDialogs";
+import { Swal, toast } from "../alerts";
 import { SOCKET_URL } from "../constant";
 
 const esc = (v) =>
@@ -70,6 +71,9 @@ const AuthPage = ({ onAuthenticated, inviteToken, fromInvite = false }) => {
   const [touched, setTouched] = useState({});
   const [serverError, setServerError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  /* signup waiting for its emailed code: { key, data } */
+  const pendingSignup = useRef(null);
 
   /* invitation opened from an email link (?token=...) while logged out */
   const [invite, setInvite] = useState(null);
@@ -174,6 +178,43 @@ const AuthPage = ({ onAuthenticated, inviteToken, fromInvite = false }) => {
   const show = (k) => (touched[k] ? errors[k] : undefined);
   const score = passwordScore(password);
 
+  /* Emails a code, then asks for it. Pressing "Back" and submitting the same details
+     again reopens the popup instead of sending another email. */
+  const signupWithCode = async () => {
+    const details = {
+      username: name.trim().replace(/\s+/g, " "),
+      email: email.trim(),
+      gender: gender || null,
+      password,
+    };
+    const key = JSON.stringify(details);
+
+    if (pendingSignup.current?.key !== key) {
+      pendingSignup.current = { key, data: await signup(details) };
+    }
+
+    const result = await verifyEmailDialog(pendingSignup.current.data, {
+      resend: () => signup(details),
+      remember,
+    });
+
+    if (result?.restart) {
+      pendingSignup.current = null;
+      throw new Error(result.restart);
+    }
+    if (result) toast("Email verified. Welcome!");
+    return result;
+  };
+
+  const forgotPassword = async () => {
+    const changed = await forgotPasswordDialog(identifier.trim());
+    if (!changed) return;
+    setIdentifier(changed);
+    setPassword("");
+    setServerError("");
+    setTouched({});
+  };
+
   const submit = async (ev) => {
     ev.preventDefault();
     if (busy) return;
@@ -187,16 +228,11 @@ const AuthPage = ({ onAuthenticated, inviteToken, fromInvite = false }) => {
     setBusy(true);
     try {
       const data = isSignup
-  ? await signup({
-      username: name.trim().replace(/\s+/g, " "),
-      email: email.trim(),
-      gender: gender || null,
-      password,
-      remember,
-    })
-  : await login(identifier.trim(), password, remember);
+        ? await signupWithCode()
+        : await login(identifier.trim(), password, remember);
 
-onAuthenticated(data.user);
+      if (data) onAuthenticated(data.user);
+      else setBusy(false); // the code popup was closed
     } catch (err) {
       setServerError(err.message);
       setBusy(false);
@@ -398,20 +434,31 @@ onAuthenticated(data.user);
                 </span>
               </label>
             ) : (
-              <label className="auth-check">
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  onChange={(e) => setRemember(e.target.checked)}
-                />
-                <span>Keep me logged in on this device</span>
-              </label>
+              <div className="auth-row">
+                <label className="auth-check">
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => setRemember(e.target.checked)}
+                  />
+                  <span>Keep me logged in on this device</span>
+                </label>
+                {/* keep focus in the field: its error message would move this link mid-click */}
+                <button
+                  type="button"
+                  className="auth-forgot"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={forgotPassword}
+                >
+                  Forgot password?
+                </button>
+              </div>
             )}
             {isSignup && show("agree") && <span className="auth-field-error">{show("agree")}</span>}
 
             <button type="submit" className="auth-submit" disabled={busy}>
               {busy ? (
-                <><Loader2 size={18} className="auth-spin" /> {isSignup ? "Creating account..." : "Logging in..."}</>
+                <><Loader2 size={18} className="auth-spin" /> {isSignup ? "Sending code..." : "Logging in..."}</>
               ) : (
                 <>{isSignup ? "Create account" : "Log in"} <ArrowRight size={18} /></>
               )}
