@@ -3,6 +3,7 @@
 
    PostgreSQL storage for:
    - Chat messages
+   - AI chat history
    - Users and accounts
    - Group chats
    - User login sessions
@@ -90,6 +91,22 @@ const SCHEMA = `
 
   ALTER TABLE users
   ADD COLUMN IF NOT EXISTS occupation TEXT;
+
+
+  /* ---------------- AI messages ---------------- */
+
+  CREATE TABLE IF NOT EXISTS ai_messages (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    metadata JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_ai_messages_user_history
+  ON ai_messages (user_id, created_at, id);
 
 
   /* ---------------- group chats ---------------- */
@@ -758,7 +775,7 @@ async function initDb() {
   }
 
   console.log(
-    "🐘 PostgreSQL connected. Chat, users, groups, sessions and family tree tables are ready."
+    "🐘 PostgreSQL connected. Chat, users, groups, sessions, AI messages and family tree tables are ready."
   );
 }
 
@@ -886,6 +903,54 @@ async function saveMessage({
   );
 
   return toMessage(rows[0]);
+}
+
+
+/* =========================================================
+   AI CHAT STORAGE
+========================================================= */
+
+// userId must come from the authenticated server-side session.
+async function saveAiMessage({ userId, role, content, metadata = null }) {
+  if (!/^\d+$/.test(String(userId)) || !['user', 'assistant'].includes(role)) {
+    throw new Error("Invalid AI message user or role");
+  }
+  if (typeof content !== "string" || !content.trim()) {
+    throw new Error("AI message content is required");
+  }
+
+  // Read the username from users instead of trusting frontend input.
+  const { rows } = await pool.query(
+    `INSERT INTO ai_messages (user_id, username, role, content, metadata)
+     SELECT id, username, $2, $3, $4::jsonb
+     FROM users WHERE id = $1
+     RETURNING *`,
+    [userId, role, content, metadata === null ? null : JSON.stringify(metadata)]
+  );
+
+  if (!rows.length) throw new Error("AI message user not found");
+  return rows[0];
+}
+
+async function getAiHistory(userId, limit = 100) {
+  if (!/^\d+$/.test(String(userId))) {
+    throw new Error("Invalid AI history user");
+  }
+  const safeLimit = Number.isSafeInteger(Number(limit))
+    ? Math.max(1, Math.min(500, Number(limit))) : 100;
+
+  const { rows } = await pool.query(
+    `SELECT * FROM (
+       SELECT id, user_id, username, role, content, metadata, created_at
+       FROM ai_messages
+       WHERE user_id = $1
+       ORDER BY created_at DESC, id DESC
+       LIMIT $2
+     ) latest
+     ORDER BY created_at ASC, id ASC`,
+    [userId, safeLimit]
+  );
+  return rows;
 }
 
 
@@ -1128,6 +1193,10 @@ module.exports = {
   saveMessage,
   deleteMessage,
 
+  // AI messages
+  saveAiMessage,
+  getAiHistory,
+
   // Users
   addMembers,
   listMembers,
@@ -1161,3 +1230,6 @@ module.exports = {
   // Cleanup
   removeDemoAccounts,
 };
+
+
+

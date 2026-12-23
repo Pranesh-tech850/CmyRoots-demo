@@ -1,11 +1,16 @@
-// USER REQ AND RES
+
 const express = require("express");
 
 const { rateLimit } = require("express-rate-limit");
 
 const { requireAuth } = require("../auth");
 
-const { chat, confirmAction } = require("./aiController");
+const {
+    chat,
+    confirmAction,
+    getHistory
+} = require("./aiController");
+
 const router = express.Router();
 
 
@@ -65,7 +70,17 @@ router.post(
     chat
 );
 
-// Send a relationship request the user has confirmed on a card
+
+// Get logged-in user's AI chat history
+router.get(
+    "/history",
+    requireAuth,
+    aiRateLimiter,
+    getHistory
+);
+
+
+// Send a relationship request
 router.post(
     "/action",
     validateOrigin,
@@ -73,4 +88,6 @@ router.post(
     aiRateLimiter,
     confirmAction
 );
+
+
 module.exports = router;

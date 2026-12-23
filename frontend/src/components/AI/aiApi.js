@@ -1,3 +1,4 @@
+
 const API_URL = (
     import.meta.env.VITE_API_URL ||
     "http://localhost:4000"
@@ -15,8 +16,8 @@ async function postJSON(path, body, signal) {
         signal
     });
 
-    // A proxy or server crash can return HTML instead of JSON
     let data = {};
+
     try {
         data = await response.json();
     } catch {
@@ -32,7 +33,6 @@ async function postJSON(path, body, signal) {
     }
 
     if (!response.ok || !data.success) {
-        // Shows the real server error in the browser console
         console.error("AI server error:", response.status, data);
         throw new Error(data.error || "Unable to process your question.");
     }
@@ -40,15 +40,54 @@ async function postJSON(path, body, signal) {
     return data;
 }
 
-/**
- * Ask the assistant. `draft` is the open relationship-request card (if any),
- * so replies like "ravi at gmail dot com" can fill it in.
- */
+
+// Send AI question
 export async function sendAIMessage(message, signal, draft = null) {
-    return postJSON("/api/ai/chat", draft ? { message, draft } : { message }, signal);
+
+    return postJSON(
+        "/api/ai/chat",
+        draft ? { message, draft } : { message },
+        signal
+    );
 }
 
-/** Send a relationship request the user has confirmed. */
+
+// Confirm relationship request
 export async function confirmAIAction(action) {
+
     return postJSON("/api/ai/action", { action });
+}
+
+
+// Retrieve AI chat history
+export async function getAiHistory(signal) {
+
+    const response = await fetch(`${API_URL}/api/ai/history`, {
+        method: "GET",
+        credentials: "include",
+        signal
+    });
+
+    let data = {};
+
+    try {
+        data = await response.json();
+    } catch {
+        data = {};
+    }
+
+    if (response.status === 401) {
+        throw new Error("Please log in again.");
+    }
+
+    if (response.status === 429) {
+        throw new Error("Too many requests. Please try again in a minute.");
+    }
+
+    if (!response.ok || !data.success) {
+        console.error("AI history error:", response.status, data);
+        throw new Error(data.error || "Unable to load AI chat history.");
+    }
+
+    return data.messages;
 }

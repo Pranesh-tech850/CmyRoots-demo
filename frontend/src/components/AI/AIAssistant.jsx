@@ -16,7 +16,11 @@ import {
 
 import ConnectionPath from "./ConnectionPath";
 import ActionCard, { isActionComplete } from "./ActionCard";
-import { sendAIMessage, confirmAIAction } from "./aiApi";
+import {
+    sendAIMessage,
+    confirmAIAction,
+    getAiHistory
+} from "./aiApi";
 import useSpeechRecognition from "./useSpeechRecognition";
 import useSpeechSynthesis from "./useSpeechSynthesis";
 import useWakeWord from "./useWakeWord";
@@ -62,6 +66,8 @@ export default function AIAssistant() {
     const [isOpen, setIsOpen] = useState(false);
     const [input, setInput] = useState("");
     const [loading, setLoading] = useState(false);
+    const [historyLoading, setHistoryLoading] = useState(true);
+    const [historyError, setHistoryError] = useState("");
     const [lang, setLang] = useState(() => readSetting("cmr-ai-lang", "en-IN"));
     const [speakReplies, setSpeakReplies] = useState(() => readSetting("cmr-ai-speak", false));
     // "Hey cMyRoots" is ON by default; the ear button turns it off (remembered per browser)
@@ -102,6 +108,60 @@ export default function AIAssistant() {
     useEffect(() => saveSetting("cmr-ai-wake-on", wakeEnabled), [wakeEnabled]);
 
     // Automatically scroll to the latest message
+
+    useEffect(() => {
+
+    const controller = new AbortController();
+
+    async function loadHistory() {
+
+        try {
+
+            setHistoryLoading(true);
+            setHistoryError("");
+
+            const history = await getAiHistory(
+                controller.signal
+            );
+
+            if (controller.signal.aborted) return;
+
+            if (Array.isArray(history) && history.length > 0) {
+
+                const formattedMessages = history.map(item => ({
+                    id: `history-${item.id}`,
+                    role: item.role,
+                    content: item.content,
+                    connections: item.metadata?.connections || [],
+                    source: item.metadata?.source || null
+                }));
+
+                setMessages(formattedMessages);
+            }
+
+        } catch (error) {
+
+            if (controller.signal.aborted) return;
+
+            console.error("History loading failed:", error);
+
+            setHistoryError(
+                error.message || "Unable to load chat history."
+            );
+
+        } finally {
+
+            if (!controller.signal.aborted) {
+                setHistoryLoading(false);
+            }
+        }
+    }
+
+    loadHistory();
+
+    return () => controller.abort();
+
+}, []);
     useEffect(() => {
         if (isOpen) {
             messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -163,9 +223,14 @@ export default function AIAssistant() {
 
         let message = String(text || "").trim();
 
-        if (!message || message.length > 500 || requestRef.current) {
-            return;
-        }
+       if (
+    !message ||
+    message.length > 500 ||
+    requestRef.current ||
+    historyLoading
+) {
+    return;
+}
 
         speech.cancel();
         console.log(speech.voiceName);
@@ -233,7 +298,7 @@ export default function AIAssistant() {
                 if (!controller.signal.aborted) setLoading(false);
             }
         }
-    }, [addAssistantMessage, addUserMessage, confirmPending, cancelPending, speech]);
+    }, [addAssistantMessage, addUserMessage, confirmPending, cancelPending, speech, historyLoading]);
 
     // Voice input sends the question as soon as the user stops speaking
     const voice = useSpeechRecognition({ lang, onResult: handleSend });
@@ -253,6 +318,7 @@ export default function AIAssistant() {
     // "Hey cMyRoots": opens the assistant and answers "Hi! How can I help you?",
     // then listens for the question. "Hey cMyRoots, who is my father?" asks it straight away.
     const handleWake = useCallback((command) => {
+        if (historyLoading) return;
         setIsOpen(true);
         speech.cancel();
 
@@ -275,11 +341,11 @@ export default function AIAssistant() {
         setMicStarting(true); // keeps the wake word paused while greeting
         const fallback = setTimeout(listen, 4000);
         speech.speak(WAKE_REPLY, { onEnd: listen });
-    }, [handleSend, speech, startMic]);
+    }, [handleSend, speech, startMic, historyLoading]);
 
     const wake = useWakeWord({
         enabled: wakeEnabled,
-        paused: voice.listening || micStarting || loading || speech.speaking,
+        paused: voice.listening || micStarting || loading || historyLoading || speech.speaking,
         lang: "en-IN",
         onWake: handleWake
     });
@@ -385,6 +451,19 @@ export default function AIAssistant() {
 
                     <div className="cmr-ai-messages" role="log" aria-live="polite">
 
+                        {historyLoading && (
+                            <div className="cmr-ai-bubble cmr-ai-loading">
+                                <Loader2 size={16} className="cmr-ai-spinner" />
+                                Loading previous conversations...
+                            </div>
+                        )}
+
+                        {historyError && (
+                            <div className="cmr-ai-voice-error" role="alert">
+                                {historyError}
+                            </div>
+                        )}
+
                         {messages.map(message => (
 
                             <div key={message.id} className={`cmr-ai-message ${message.role}`}>
@@ -449,7 +528,7 @@ export default function AIAssistant() {
 
                         {/* Suggested questions */}
 
-                        {messages.length === 1 && (
+                        {!historyLoading && messages.length === 1 && messages[0].welcome && (
 
                             <div className="cmr-ai-suggestions">
 
@@ -461,7 +540,7 @@ export default function AIAssistant() {
                                 {suggestions.map(question => (
                                     <button
                                         key={question}
-                                        disabled={loading}
+                                        disabled={loading || historyLoading}
                                         onClick={() => handleSend(question)}
                                     >
                                         {question}
@@ -528,7 +607,7 @@ export default function AIAssistant() {
                                 type="button"
                                 className={`cmr-ai-mic ${voice.listening ? "listening" : ""}`}
                                 onClick={toggleMic}
-                                disabled={loading}
+                                disabled={loading || historyLoading}
                                 aria-pressed={voice.listening}
                                 aria-label={voice.listening ? "Stop listening" : "Ask by voice"}
                                 title={voice.listening ? "Stop listening" : "Ask by voice"}
@@ -550,7 +629,7 @@ export default function AIAssistant() {
                         <button
                             type="submit"
                             className="cmr-ai-send"
-                            disabled={!input.trim() || loading}
+                            disabled={!input.trim() || loading || historyLoading}
                             aria-label="Send message"
                         >
                             <Send size={19} />
@@ -569,3 +648,6 @@ export default function AIAssistant() {
         </div>
     );
 }
+
+
+
